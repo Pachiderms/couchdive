@@ -1,0 +1,74 @@
+"""Chargement et validation de config.yaml."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel
+
+
+class ModelCfg(BaseModel):
+    base_url: str = "http://127.0.0.1:8080/v1"
+    name: str = "local"
+    temperature: float = 0.0
+    max_tokens: int = 256
+    coord_mode: Literal["norm1000", "pixel"] = "norm1000"
+
+
+class PerceptionCfg(BaseModel):
+    monitor: int = 0
+    max_width: int = 1280
+    jpeg_quality: int = 85
+    use_uia: bool = True
+    uia_max_elements: int = 80
+
+
+class VoiceCfg(BaseModel):
+    enabled: bool = True
+    whisper_model: str = "small"
+    whisper_device: str = "cuda"
+    whisper_compute_type: str = "int8"
+    language: str = "fr"
+    vad_aggressiveness: int = 2
+    silence_ms: int = 600
+    tts_engine: Literal["pyttsx3", "kokoro"] = "pyttsx3"
+
+
+class AgentCfg(BaseModel):
+    max_steps: int = 25
+    history_steps: int = 6
+    settle_timeout_s: float = 1.5
+    mouse_move_duration_s: float = 0.12
+
+
+class SafetyCfg(BaseModel):
+    confirm_keywords: list[str] = []
+    app_whitelist: list[str] = []
+    app_blacklist: list[str] = []
+    confirm_timeout_s: float = 15
+
+
+class OverlayCfg(BaseModel):
+    enabled: bool = True
+
+
+class MetricsCfg(BaseModel):
+    csv_path: str = "logs/steps.csv"
+
+
+class Config(BaseModel):
+    model: ModelCfg = ModelCfg()
+    perception: PerceptionCfg = PerceptionCfg()
+    voice: VoiceCfg = VoiceCfg()
+    agent: AgentCfg = AgentCfg()
+    safety: SafetyCfg = SafetyCfg()
+    overlay: OverlayCfg = OverlayCfg()
+    metrics: MetricsCfg = MetricsCfg()
+
+
+def load_config(path: str | Path = "config.yaml") -> Config:
+    p = Path(path)
+    data = yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else {}
+    return Config.model_validate(data or {})
