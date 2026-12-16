@@ -1,0 +1,106 @@
+"""Schéma des actions que le modèle peut demander, et parseur de sa sortie.
+
+Le modèle doit répondre par UN objet JSON :
+    {"thought": "...", "risky": false, "action": {"type": "click", "element_id": 12}}
+
+Note : GUI-Owl et UI-TARS ont aussi leur format d'action natif. Si tu préfères
+l'utiliser, écris un adaptateur qui le convertit vers `Step` dans `parse_step`.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Annotated, Literal, Optional, Union
+
+from pydantic import BaseModel, Field, ValidationError
+
+
+class Click(BaseModel):
+    type: Literal["click"]
+    element_id: Optional[int] = None      # prioritaire si fourni (arbre UIA)
+    x: Optional[float] = None             # sinon coordonnées dans le repère du modèle
+    y: Optional[float] = None
+    button: Literal["left", "right"] = "left"
+    double: bool = False
+
+
+class TypeText(BaseModel):
+    type: Literal["type"]
+    text: str
+    submit: bool = False                  # appuie sur Entrée après
+
+
+class Hotkey(BaseModel):
+    type: Literal["hotkey"]
+    keys: list[str]                       # ex: ["ctrl", "s"]
+
+
+class Scroll(BaseModel):
+    type: Literal["scroll"]
+    dy: int                               # négatif = vers le bas
+    x: Optional[float] = None
+    y: Optional[float] = None
+
+
+class Point(BaseModel):
+    """Montre un endroit à l'utilisateur sans agir (mode guide)."""
+    type: Literal["point"]
+    x: float
+    y: float
+    label: str = ""
+
+
+class Wait(BaseModel):
+    type: Literal["wait"]
+    seconds: float = 1.0
+
+
+class Say(BaseModel):
+    type: Literal["say"]
+    text: str
+
+
+class Done(BaseModel):
+    type: Literal["done"]
+    summary: str = ""
+
+
+Action = Annotated[
+    Union[Click, TypeText, Hotkey, Scroll, Point, Wait, Say, Done],
+    Field(discriminator="type"),
+]
+
+
+class Step(BaseModel):
+    thought: str = ""
+    risky: bool = False                   # le modèle signale lui-même une action sensible
+    action: Action
+
+
+class ParseError(ValueError):
+    pass
+
+
+_JSON_FENCE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+
+
+def _extract_json(raw: str) -> str:
+    m = _JSON_FENCE.search(raw)
+    if m:
+        return m.group(1)
+    start, end = raw.find("{"), raw.rfind("}")
+    if start == -1 or end <= start:
+        raise ParseError(f"Aucun JSON trouvé dans : {raw[:200]!r}")
+    return raw[start : end + 1]
+
+
+def parse_step(raw: str) -> Step:
+    try:
+        data = json.loads(_extract_json(raw))
+    except json.JSONDecodeError as e:
+        raise ParseError(f"JSON invalide : {e}") from e
+    try:
+        return Step.model_validate(data)
+    except ValidationError as e:
+        raise ParseError(f"Action invalide : {e.errors()[:2]}") from e

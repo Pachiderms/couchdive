@@ -1,0 +1,48 @@
+# Configuration de skylocal — budget VRAM détaillé dans docs/VRAM_BUDGET.md
+
+model:
+  base_url: http://127.0.0.1:8080/v1   # llama-server (scripts/start_llama_server.ps1)
+  name: gui-owl-1.5-8b                 # nom indicatif, llama-server l'ignore
+  temperature: 0.0
+  max_tokens: 256
+  # Système de coordonnées renvoyé par le modèle :
+  #   norm1000 -> 0..1000 relatif à l'image (famille Qwen3-VL / GUI-Owl)
+  #   pixel    -> pixels de l'image envoyée (famille Qwen2.5-VL / UI-TARS-1.5)
+  coord_mode: norm1000
+
+perception:
+  monitor: 0
+  max_width: 1280          # largeur de la capture envoyée au modèle (plus petit = plus rapide)
+  jpeg_quality: 85
+  use_uia: true            # ajoute la liste des éléments cliquables (arbre d'accessibilité)
+  uia_max_elements: 80
+
+voice:
+  enabled: true
+  whisper_model: small     # small (rapide) | medium (plus précis, +1 Go VRAM)
+  whisper_device: cuda     # cuda | cpu  (cpu libère ~0.8 Go de VRAM)
+  whisper_compute_type: int8
+  language: fr
+  vad_aggressiveness: 2    # 0..3
+  silence_ms: 600          # silence qui termine une phrase
+  tts_engine: pyttsx3      # pyttsx3 (voix Windows, zéro install) | kokoro
+
+agent:
+  max_steps: 25
+  history_steps: 6         # nb d'étapes passées gardées dans le prompt (texte seulement)
+  settle_timeout_s: 1.5    # attente max que l'écran se stabilise après une action
+  mouse_move_duration_s: 0.12
+
+safety:
+  # Mots qui déclenchent une confirmation s'ils apparaissent dans l'élément ciblé
+  confirm_keywords: [envoyer, send, supprimer, delete, payer, pay, acheter, buy,
+                     commander, valider la commande, publier, post, effacer, vider]
+  app_whitelist: []        # ex: [notepad.exe, chrome.exe] ; vide = toutes les applis
+  app_blacklist: [keepass.exe, 1password.exe, bitwarden.exe]
+  confirm_timeout_s: 15
+
+overlay:
+  enabled: true
+
+metrics:
+  csv_path: logs/steps.csv
