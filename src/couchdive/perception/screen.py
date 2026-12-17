@@ -209,8 +209,20 @@ class ScreenCapture:
         self._last[m.index] = arr
         return gray_thumb(Image.fromarray(arr), size)
 
-    def reference(self, before: Snapshot, size: int = 96) -> np.ndarray:
-        """Miniatures des écrans de `before`, prises maintenant (juste avant d'agir)."""
+    def reference(self, before: Snapshot, size: int = 96, gap_s: float = 0.1) -> np.ndarray:
+        """Deux miniatures des écrans de `before`, à `gap_s` d'écart, juste avant d'agir :
+        (2, n, size, size). Ce qui bouge entre les deux sans action de l'agent (vidéo,
+        horloge) forme le masque animé de `wait_for_settle`.
+
+        Avant, le masque comparait la capture vue par le modèle (plusieurs secondes
+        plus tôt) à la référence : tout ce qui avait changé entre-temps (statut de
+        l'overlay, page qui finissait de charger) passait pour une animation, puis
+        pour « une animation arrêtée » après l'action."""
+        first = self._thumbs(before, size)
+        time.sleep(gap_s)                # court : l'arrêt d'urgence n'attend pas
+        return np.stack([first, self._thumbs(before, size)])
+
+    def _thumbs(self, before: Snapshot, size: int) -> np.ndarray:
         chosen = [f.monitor for f in before.frames if f.monitor is not None]
         return np.stack([self._thumb_one(m, size) for m in chosen])
 
@@ -220,6 +232,9 @@ class ScreenCapture:
         import threading
 
         stop = stop_event or threading.Event()
-        return wait_for_settle(lambda: self.reference(before, params.size),
-                               before.thumb_stack(params.size), ref, params,
-                               stop.wait, time.perf_counter)
+        if ref.ndim == 4:                # deux miniatures prises juste avant l'action
+            perceived, ref = ref[0], ref[1]
+        else:
+            perceived = before.thumb_stack(params.size)
+        return wait_for_settle(lambda: self._thumbs(before, params.size),
+                               perceived, ref, params, stop.wait, time.perf_counter)

@@ -133,7 +133,8 @@ class Agent:
 
         task_id = uuid.uuid4().hex[:8]
         self._task = {"task_id": task_id, "goal": goal[:200], "t0": time.perf_counter(),
-                      "steps": 0, "actions": 0, "failed_actions": 0}
+                      "steps": 0, "actions": 0, "failed_actions": 0,
+                      "closes": 0}
         history: list[str] = []
         parse_failures = 0
         last_action, repeats = "", 0
@@ -285,6 +286,7 @@ class Agent:
             choice = None
             if isinstance(a, WindowAction):
                 choice = self._choose_window(a, wins)
+                choice.prior_closes = self._task.get("closes", 0)
                 if choice.win is None:
                     listed = "voir la liste des fenêtres" if wins else "liste des fenêtres indisponible"
                     history.append(f"{i}: action window impossible : {choice.error} ({listed}).")
@@ -325,8 +327,9 @@ class Agent:
             if decision == Decision.CONFIRM and not self.ask_confirmation(reason):
                 if self.stop_event.is_set():
                     return self._finish("Arrêté.", "stop")
-                hint = (" Désigne la fenêtre par son numéro (\"window\": N)."
-                        if choice is not None and choice.ambiguous else "")
+                hint = (" Ne la ferme pas. Si l'utilisateur a demandé une autre fenêtre, "
+                        "donne son numéro ET son titre exact copiés de la liste."
+                        if choice is not None else "")
                 history.append(f"{i}: l'utilisateur a refusé : {reason}.{hint}")
                 self.speaker.say("D'accord, je ne le fais pas.")
                 continue
@@ -364,8 +367,18 @@ class Agent:
                 m = snap.frames[res.region_frame].monitor
                 label = m.label().lower() if m is not None else ""
             observed = describe(res, label)
+            if self.windows is not None:
+                # Fenêtres apparues ou fermées : le signe le plus sûr qu'un fichier
+                # s'est ouvert ou qu'une fenêtre s'est fermée.
+                from couchdive.control.windows import diff_windows
+
+                changes = diff_windows(wins, self._list_windows())
+                if changes:
+                    observed = f"{changes} ; {observed}"
             if choice is not None and ok:
                 done_ok, text = self._window_outcome(a.op, choice.win)
+                if a.op == "close" and done_ok:
+                    self._task["closes"] = self._task.get("closes", 0) + 1
                 observed = f"{text} ; {observed}"
                 ok = ok and done_ok
                 if not done_ok:

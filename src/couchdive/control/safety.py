@@ -18,8 +18,11 @@ class Decision(str, Enum):
 
 
 class SafetyGate:
-    def __init__(self, confirm_keywords: list[str], whitelist: list[str], blacklist: list[str]):
+    def __init__(self, confirm_keywords: list[str], whitelist: list[str], blacklist: list[str],
+                 confirm_window_close: str = "unless_exact"):
         self.keywords = [k.lower() for k in confirm_keywords]
+        # always | unless_exact (sauf titre donné qui désigne cette seule fenêtre) | never
+        self.confirm_window_close = confirm_window_close
         self.whitelist = [a.lower() for a in whitelist]
         self.blacklist = [a.lower() for a in blacklist]
 
@@ -46,6 +49,16 @@ class SafetyGate:
                 # Titre ambigu : l'utilisateur confirme la fenêtre choisie.
                 return (Decision.CONFIRM,
                         f"{OPS_FR[a.op]} la fenêtre {describe_target(window, a.title)}")
+            if a.op == "close":
+                # Fermer peut perdre un travail non enregistré : confirmation sauf si le
+                # titre donné désigne cette seule fenêtre, et toujours à partir de la
+                # 2e fermeture d'une même tâche (constaté : 3 mauvaises d'affilée).
+                policy = self.confirm_window_close
+                if policy == "always" or (policy == "unless_exact" and (
+                        not window.title_match or window.prior_closes > 0)):
+                    prog = f" ({proc})" if proc else ""
+                    return (Decision.CONFIRM,
+                            f"fermer la fenêtre « {window.win.title[:70]} »{prog}")
 
         if isinstance(a, (Click, TypeText, Hotkey, WindowAction)) and step.risky:
             return Decision.CONFIRM, step.thought or "action signalée sensible"

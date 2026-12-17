@@ -102,8 +102,10 @@ def test_garde_fou_titre_ambigu_demande_confirmation():
     decision, reason = gate.check(step, [], window=choice)
     assert decision == Decision.CONFIRM
     assert "fermer la fenêtre « Documents »" in reason and "2 fenêtres" in reason
-    sure = resolve_window(2, "", wins())
-    assert gate.check(step, [], window=sure)[0] == Decision.ALLOW
+    by_id = resolve_window(2, "", wins())                  # numéro seul : on demande
+    assert gate.check(step, [], window=by_id)[0] == Decision.CONFIRM
+    sure = resolve_window(2, "Sans titre - Bloc-notes", wins())
+    assert sure.title_match and gate.check(step, [], window=sure)[0] == Decision.ALLOW
     kp = WindowChoice(WinInfo(9, "Base - KeePass", "keepass.exe"), [])
     assert gate.check(step, [], window=kp)[0] == Decision.BLOCK
 
@@ -339,7 +341,7 @@ def test_titre_ambigu_confirmation(answer, applied):
     a.run_task("ferme l'explorateur")
     assert ws.applied == applied
     if not applied:
-        assert '"window": N' in model.texts[1]
+        assert "numéro ET son titre exact" in model.texts[1]
 
 
 def test_clic_simple_pour_ouvrir_un_fichier_devient_double_clic():
@@ -428,3 +430,103 @@ def test_erreur_d_execution_journalisee():
     a.executor = Boom()
     a.run_task("x")
     assert met.rows[0]["ok"] is False and met.rows[0]["error"] == "RuntimeError: pynput HS"
+
+
+# --- retours Windows du 17/12 : fichier refermé, mauvaises fenêtres fermées -----------
+
+def test_numeros_de_fenetres_stables_apres_une_fermeture():
+    from couchdive.control.windows import IdBook
+
+    book = IdBook()
+    a, b, c = (WinInfo(h, t) for h, t in ((1, "A"), (2, "B"), (3, "C")))
+    assert [w.id for w in book.assign([a, b, c])] == [1, 2, 3]
+    b2, c2 = WinInfo(2, "B"), WinInfo(3, "C")            # A fermée
+    assert [w.id for w in book.assign([b2, c2])] == [2, 3]
+    assert book.assign([WinInfo(9, "D"), c2])[0].id == 4  # jamais réutilisé
+
+
+def test_fenetres_apparues_et_fermees():
+    from couchdive.control.windows import diff_windows
+
+    before = wins()
+    after = [w for w in wins() if w.hwnd != 102] + [
+        WinInfo(106, "notes.txt - Bloc-notes", "notepad.exe", id=6)]
+    text = diff_windows(before, after)
+    assert "nouvelle fenêtre : [6] « notes.txt - Bloc-notes »" in text
+    assert "fenêtre fermée : « Sans titre - Bloc-notes »" in text
+    assert diff_windows(before, wins()) == ""
+
+
+def test_numero_et_titre_contradictoires():
+    c = resolve_window(2, "YouTube", wins())
+    assert c.win is None and "« Sans titre - Bloc-notes », pas « YouTube »" in c.error
+
+
+@pytest.mark.parametrize("policy, title, prior, attendu", [
+    ("unless_exact", "Sans titre - Bloc-notes", 0, Decision.ALLOW),
+    ("unless_exact", "Sans titre - Bloc-notes", 1, Decision.CONFIRM),   # 2e fermeture
+    ("unless_exact", "", 0, Decision.CONFIRM),                          # numéro seul
+    ("always", "Sans titre - Bloc-notes", 0, Decision.CONFIRM),
+    ("never", "", 3, Decision.ALLOW),
+])
+def test_politique_de_fermeture(policy, title, prior, attendu):
+    gate = SafetyGate([], [], [], confirm_window_close=policy)
+    step = parse_step(json.dumps({"action": {"type": "window", "op": "close", "window": 2,
+                                             "title": title}}))
+    choice = resolve_window(2, title, wins())
+    choice.prior_closes = prior
+    decision, reason = gate.check(step, [], window=choice)
+    assert decision == attendu
+    if decision == Decision.CONFIRM:
+        assert reason == "fermer la fenêtre « Sans titre - Bloc-notes » (notepad.exe)"
+
+
+def test_reduire_ne_demande_pas_de_confirmation():
+    gate = SafetyGate([], [], [])
+    step = parse_step('{"action":{"type":"window","op":"minimize","window":2}}')
+    assert gate.check(step, [], window=resolve_window(2, "", wins()))[0] == Decision.ALLOW
+
+
+class OpeningWindows(Windows):
+    """La liste change après la première action : un fichier s'est ouvert."""
+
+    def __init__(self, ws, extra):
+        super().__init__(ws)
+        self.extra, self.calls = extra, 0
+
+    def list(self):
+        self.calls += 1
+        return self.ws + (self.extra if self.calls > 1 else [])
+
+
+def test_fichier_ouvert_vu_dans_la_liste_des_fenetres():
+    opened = [WinInfo(106, "notes.txt - Bloc-notes", "notepad.exe", active=True, id=6)]
+    model = Model(("ouvrir notes.txt", {"type": "double_click", "x": 10, "y": 10}),
+                  ("ouvert", {"type": "done", "summary": "Ouvert."}))
+    a, ex, _ = agent(model, windows=OpeningWindows(wins(), opened))
+    assert a.run_task("ouvre notes.txt") == "Ouvert."
+    assert "résultat observé : nouvelle fenêtre : [6] « notes.txt - Bloc-notes »" \
+        in model.texts[1]
+    assert "Ne ferme JAMAIS une fenêtre" in build_messages(
+        "x", [], Capture().grab(), [], "norm1000", 6)[0]["content"]
+
+
+def test_deuxieme_fermeture_demande_confirmation():
+    ws = Windows(wins(), after=(False, False, False, False))
+    model = Model(
+        ("fermer", {"type": "window", "op": "close", "window": 2,
+                    "title": "Sans titre - Bloc-notes"}),
+        ("fermer", {"type": "window", "op": "close", "window": 3,
+                    "title": "rapport.docx - Word"}),
+        ("ok", {"type": "done"}))
+    a, _, _ = agent(model, windows=ws, answer="non")
+    a.run_task("ferme le bloc-notes")
+    assert ws.applied == [("close", 102)]                # la 2e attend un « oui »
+    assert "Ne la ferme pas" in model.texts[2]
+
+
+def test_overlay_exclu_des_captures_sans_planter_hors_windows():
+    pytest.importorskip("PyQt6.QtWidgets", exc_type=ImportError)
+    from couchdive.ui.overlay import exclude_from_capture
+
+    assert exclude_from_capture(0) is False

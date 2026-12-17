@@ -83,11 +83,15 @@ class SafetyCfg(BaseModel):
     app_whitelist: list[str] = []
     app_blacklist: list[str] = []
     confirm_timeout_s: float = 15
+    # Fermer une fenêtre : always | unless_exact (sauf titre exact et unique, et jamais
+    # deux fermetures d'affilée sans confirmer) | never (seul le titre ambigu confirme)
+    confirm_window_close: Literal["always", "unless_exact", "never"] = "unless_exact"
     hard_exit_after_s: float = 2.0
 
 
 class OverlayCfg(BaseModel):
     enabled: bool = True
+    exclude_from_capture: bool = True    # calque absent des captures envoyées au modèle
     # Panneau de statut (réponse de l'agent) : s'ajuste au texte, en pixels logiques.
     status_font_pt: float = 11
     status_min_width: float = 420

@@ -94,3 +94,33 @@ Avant / après : pour comparer avec l'ancien comportement, mets
 `toggle_guard: false`, `auto_double_click: false`, `list_windows: false`,
 `settle_min_s: 0`, `settle_change_wait_s: 0` dans une copie de `config.yaml`
 et passe-la avec `-Config`.
+
+## Correctifs après le premier essai réel (17/12)
+
+Chiffres : 17 actions, dont 13 avec `observed = anim_arretee`. Un fichier a été
+ouvert, refermé puis rouvert, et 3 mauvaises fenêtres ont été fermées avant la bonne.
+
+- **Overlay vu dans les captures** : le cercle de cible et le panneau de statut
+  (qui défile) changeaient entre la capture du modèle et l'action. L'attente les
+  prenait pour une vidéo, puis annonçait « une zone animée s'est arrêtée (vidéo
+  mise en pause ?) » après presque chaque action. Le modèle croyait annuler son
+  propre effet. Corrigé : calque exclu des captures (`SetWindowDisplayAffinity`,
+  `overlay.exclude_from_capture`) ; le masque animé vient de deux miniatures
+  prises à 0,1 s d'écart juste avant l'action.
+- **Numéros de fenêtres qui glissaient** : renumérotées à chaque étape, les
+  fenêtres changeaient de numéro après une fermeture, et le modèle refermait
+  « la n° 2 » qui était devenue une autre. Les numéros sont maintenant stables
+  pour toute la session et jamais réutilisés.
+- **Fermeture** (`safety.confirm_window_close: unless_exact`) : confirmation sauf
+  si le modèle donne le numéro ET le titre exact d'une seule fenêtre, et toujours
+  à partir de la 2e fermeture d'une même tâche. Numéro et titre qui se
+  contredisent : rien n'est fait. La console et le terminal de l'agent ne sont
+  plus dans la liste.
+- **Fichier ouvert vu** : le résultat observé annonce les fenêtres apparues ou
+  fermées (« nouvelle fenêtre : [6] « notes.txt - Bloc-notes » »). Le prompt
+  dit que c'est le critère de fin d'une ouverture, et interdit de fermer une
+  fenêtre non demandée.
+
+À vérifier sous Windows : scénarios 3, 4, 5 et 7 du banc ; `observed` ne doit
+plus valoir `anim_arretee` hors vidéo ; le cercle et le statut restent visibles à
+l'écran mais absents de `logs/debug` (avec `debug.save_clicks: true`).

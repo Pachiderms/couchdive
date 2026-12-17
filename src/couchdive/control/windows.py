@@ -51,6 +51,8 @@ class WindowChoice:
     win: WinInfo | None
     candidates: list[WinInfo] = field(default_factory=list)
     error: str = ""
+    title_match: bool = False     # le titre donné désigne cette seule fenêtre
+    prior_closes: int = 0         # fenêtres déjà fermées dans la tâche (rempli par la boucle)
 
     @property
     def ambiguous(self) -> bool:
@@ -85,6 +87,44 @@ def number(wins: list[WinInfo]) -> list[WinInfo]:
     return wins
 
 
+class IdBook:
+    """Numéros stables : une fenêtre garde son numéro tant que l'agent tourne.
+
+    Avant, les fenêtres étaient renumérotées à chaque étape (1, 2, 3… dans l'ordre
+    d'empilement). Après une fermeture, tous les numéros glissaient : le modèle,
+    qui relisait l'ancien numéro dans l'historique, fermait la fenêtre suivante.
+    Un numéro n'est jamais réutilisé."""
+
+    def __init__(self):
+        self.ids: dict[int, int] = {}
+        self.next = 1
+
+    def assign(self, wins: list[WinInfo]) -> list[WinInfo]:
+        for w in wins:
+            if w.hwnd not in self.ids:
+                self.ids[w.hwnd] = self.next
+                self.next += 1
+            w.id = self.ids[w.hwnd]
+        return wins
+
+
+def diff_windows(before: list[WinInfo], after: list[WinInfo]) -> str:
+    """Fenêtres apparues, disparues, et changement de fenêtre active, en une phrase.
+
+    C'est le signe le plus sûr qu'un fichier s'est ouvert ou qu'une fenêtre s'est
+    fermée : plus fiable que la comparaison d'images."""
+    old = {w.hwnd: w for w in before}
+    new = {w.hwnd: w for w in after}
+    parts = [f"nouvelle fenêtre : [{w.id}] « {w.title[:60]} »"
+             for h, w in new.items() if h not in old]
+    parts += [f"fenêtre fermée : « {w.title[:60]} »" for h, w in old.items() if h not in new]
+    act_old = next((w.hwnd for w in before if w.active), None)
+    act_new = next((w for w in after if w.active), None)
+    if act_new is not None and act_new.hwnd != act_old and act_new.hwnd in old:
+        parts.append(f"fenêtre active : [{act_new.id}] « {act_new.title[:60]} »")
+    return " ; ".join(parts)
+
+
 def match_windows(wins: list[WinInfo], query: str) -> list[WinInfo]:
     """Fenêtres dont le titre correspond à `query`, de la plus sûre à la moins sûre :
     titre exact, puis titre qui contient la requête, puis nom du programme, puis
@@ -113,16 +153,23 @@ def resolve_window(window: int | None, title: str, wins: list[WinInfo]) -> Windo
     haute dans l'ordre d'empilement ; `ambiguous` est alors vrai (confirmation).
     """
     if window is not None:
-        for w in wins:
-            if w.id == window:
-                return WindowChoice(w, [w])
-        return WindowChoice(None, error=f"aucune fenêtre n° {window} dans la liste")
+        w = next((w for w in wins if w.id == window), None)
+        if w is None:
+            return WindowChoice(None, error=f"aucune fenêtre n° {window} dans la liste")
+        if not title.strip():
+            return WindowChoice(w, [w])
+        found = match_windows(wins, title)
+        if w not in found:
+            # Numéro et titre se contredisent : on n'agit pas au hasard.
+            return WindowChoice(None, error=f"la fenêtre n° {window} est « {w.title[:60]} », "
+                                            f"pas « {title} »")
+        return WindowChoice(w, [w], title_match=len(found) == 1)
     if title.strip():
         found = match_windows(wins, title)
         if not found:
             return WindowChoice(None, error=f"aucune fenêtre ne correspond à « {title} »")
         best = next((w for w in found if w.active), found[0])
-        return WindowChoice(best, found)
+        return WindowChoice(best, found, title_match=len(found) == 1)
     active = next((w for w in wins if w.active), None)
     if active is None:
         return WindowChoice(None, error="aucune fenêtre active ; précise laquelle")
@@ -175,23 +222,40 @@ class WindowManager:
 
     def __init__(self, max_windows: int = 15):
         self.max_windows = max_windows
+        self.book = IdBook()
+        self._own_pids: set[int] | None = None
 
     def list(self) -> list[WinInfo]:
         try:
-            return number(self._enum()[: self.max_windows])
+            return self.book.assign(self._enum()[: self.max_windows])
         except Exception:
             return []      # hors Windows ou API indisponible : pas de liste
 
-    def _enum(self) -> list[WinInfo]:
-        import os
+    def own_pids(self) -> set[int]:
+        """Processus de l'agent et ses parents (uv, PowerShell, Terminal Windows) :
+        leurs fenêtres, dont la console où l'on tape les commandes, ne sont jamais
+        proposées au modèle, donc jamais fermées par erreur."""
+        if self._own_pids is None:
+            import os
 
+            pids = {os.getpid()}
+            try:
+                import psutil
+
+                pids |= {p.pid for p in psutil.Process().parents()}
+            except Exception:
+                pass
+            self._own_pids = pids
+        return self._own_pids
+
+    def _enum(self) -> list[WinInfo]:
         import psutil
         from ctypes import wintypes
 
         user32 = ctypes.windll.user32
         dwmapi = ctypes.windll.dwmapi
         fg = user32.GetForegroundWindow()
-        me = os.getpid()
+        own = self.own_pids()
         out: list[WinInfo] = []
         proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
@@ -214,8 +278,8 @@ class WindowManager:
                 return True
             pid = wintypes.DWORD()
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            if pid.value == me:
-                return True        # calque et console de l'agent
+            if pid.value in own:
+                return True        # calque, console et terminal de l'agent
             try:
                 proc = psutil.Process(pid.value).name().lower()
             except Exception:

@@ -159,7 +159,7 @@ def main() -> None:
                  if cfg.perception.list_windows else None),
         executor=executor,
         safety=SafetyGate(cfg.safety.confirm_keywords, cfg.safety.app_whitelist,
-                          cfg.safety.app_blacklist),
+                          cfg.safety.app_blacklist, cfg.safety.confirm_window_close),
         overlay=bridge,
         speaker=speaker,
         metrics=Metrics(cfg.metrics.csv_path, cfg.metrics.tasks_csv_path),

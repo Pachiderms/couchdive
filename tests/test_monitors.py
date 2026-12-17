@@ -226,7 +226,7 @@ def test_capture_avec_dxcam_simule(monkeypatch):
     from couchdive.perception.settle import SettleParams
 
     ref = cap.reference(snap)
-    assert ref.shape == (2, 96, 96)
+    assert ref.shape == (2, 2, 96, 96)      # 2 miniatures x 2 écrans
     res = cap.settle(snap, ref, SettleParams(min_s=0, max_s=0.3, change_wait_s=0, poll_s=0.01))
     assert res.settled and res.changed_frac == 0 and not res.changed
 
