@@ -1,4 +1,4 @@
-# skylocal
+# Meet Couchdive
 
 Agent local qui pilote Windows à la voix, inspiré de Skydive d'OpenAI.
 100 % local et gratuit : un modèle vision-langage 7–8B servi par llama.cpp,
