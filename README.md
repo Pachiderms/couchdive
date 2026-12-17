@@ -154,6 +154,13 @@ Sous Windows (PowerShell, rien à installer) :
 .\tasks.ps1 test
 ```
 
+**L'agent ne t'entend pas ?** Lance `.\tasks.ps1 mic` : la commande liste les micros
+avec leur numéro, enregistre 5 s, affiche le niveau et dit si c'est silencieux.
+Essaie un autre micro avec `.\tasks.ps1 mic -Device 1`, puis mets le bon numéro (ou
+une partie du nom) dans `voice.input_device` de `config.yaml`. En mode voix, les
+lignes `[voix]` montrent le micro utilisé, le niveau, la parole détectée et le texte
+compris.
+
 Les réglages se changent en paramètres, par exemple
 `.\tasks.ps1 server -Port 8081 -HfModel <dépôt:quant> -LlamaDir ~/llama.cpp`.
 Si PowerShell refuse le script : `powershell -ExecutionPolicy Bypass -File .\tasks.ps1 run`.

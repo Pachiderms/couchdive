@@ -26,6 +26,11 @@ voice:
   language: fr
   vad_aggressiveness: 2    # 0..3
   silence_ms: 600          # silence qui termine une phrase
+  speech_start_ms: 90      # voix continue nécessaire pour déclarer « parole détectée »
+  min_speech_ms: 250       # plus court que ça : ignoré (toux, clic)
+  input_device:            # vide = micro par défaut ; sinon numéro ou partie du nom (voir tasks.ps1 mic)
+  input_samplerate:        # vide = fréquence native du micro (rééchantillonnée à 16 kHz)
+  level_log_s: 3           # affiche le niveau du micro toutes les N s (0 = jamais)
   tts_engine: pyttsx3      # pyttsx3 (voix Windows, zéro install) | kokoro
 
 agent:

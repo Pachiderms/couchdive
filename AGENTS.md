@@ -53,6 +53,8 @@ src/couchdive/
   control/safety.py     confirmations, listes blanche/noire
   control/stop.py       arrêt d'urgence : double Échap, Ctrl+C, arrêt forcé
   voice/stt.py          micro → VAD → faster-whisper
+  voice/audio.py        choix du micro, rééchantillonnage, niveaux (pur)
+  voice/mic.py          diagnostic du micro (tasks.ps1 mic)
   voice/tts.py          synthèse vocale (pyttsx3 ou kokoro)
   ui/overlay.py         calque transparent PyQt6
   ui/null_bridge.py     remplaçant sans Qt (--no-overlay)
@@ -133,6 +135,11 @@ pouvoir se mesurer :
 - **COM et DPI** : pywinauto est importé au premier `UIAReader.snapshot()`, dans le
   thread de l'agent (COM en MTA, Qt garde le STA du thread principal).
   `set_dpi_awareness()` fixe Per-Monitor V2, le même mode que Qt 6.
+- **Voix** : le micro est ouvert à sa fréquence native puis rééchantillonné à 16 kHz
+  (`voice/audio.py`, testable sans carte son). Whisper se replie sur le CPU si CUDA
+  échoue (DLL cuBLAS/cuDNN), au chargement ou à la première transcription. Une
+  erreur dans `VoiceListener` doit être journalisée (`[voix]`), jamais avalée.
+  Diagnostic : `tasks.ps1 mic` / `make mic`.
 - **Arbre UIA lent ou vide** : `UIAReader` coupe à 0,25 s et renvoie une liste
   vide en cas d'erreur ; le modèle doit alors se rabattre sur les coordonnées.
 - **Qt exige le thread principal** : l'overlay tourne dans `main()`, l'agent

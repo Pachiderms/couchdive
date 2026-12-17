@@ -14,7 +14,7 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet("help", "sync", "test", "run", "run-voice", "run-no-overlay",
-                 "server", "vram", "clean")]
+                 "mic", "server", "vram", "clean")]
     [string]$Task = "help",
     [string]$Config = "config.yaml",
     [string]$LlamaDir = "~/llama.cpp",          # chemin dans WSL2
@@ -22,7 +22,8 @@ param(
     [string]$BindHost = "0.0.0.0",
     [int]$Port = 8080,
     [int]$Ctx = 8192,
-    [string]$ServerFlags = ""                   # vide = réglages du budget VRAM
+    [string]$ServerFlags = "",                  # vide = réglages du budget VRAM
+    [string]$Device = ""                        # tâche mic : numéro ou nom du micro
 )
 
 $ErrorActionPreference = "Stop"
@@ -46,6 +47,7 @@ switch ($Task) {
         Write-Host "  run             Lance l'agent sans voix (commandes tapées)"
         Write-Host "  run-voice       Lance l'agent avec voix et overlay"
         Write-Host "  run-no-overlay  Lance l'agent sans voix ni overlay Qt"
+        Write-Host "  mic             Teste le micro (liste, enregistre 5 s, niveau) ; -Device n°"
         Write-Host "  server          Lance llama-server dans WSL2 (port $Port)"
         Write-Host "  vram            Affiche l'occupation de la VRAM"
         Write-Host "  clean           Supprime .venv, caches et journaux"
@@ -55,6 +57,11 @@ switch ($Task) {
     "run"            { Invoke-Checked "uv" @("run", "couchdive", "--config", $Config, "--no-voice") }
     "run-voice"      { Invoke-Checked "uv" @("run", "couchdive", "--config", $Config) }
     "run-no-overlay" { Invoke-Checked "uv" @("run", "couchdive", "--config", $Config, "--no-voice", "--no-overlay") }
+    "mic" {
+        $micArgs = @("run", "python", "-m", "couchdive.voice.mic", "--config", $Config)
+        if ($Device) { $micArgs += @("--device", $Device) }
+        Invoke-Checked "uv" $micArgs
+    }
     "server" {
         $cmd = "cd $LlamaDir && ./build/bin/llama-server -hf $HfModel --host $BindHost --port $Port $ServerFlags"
         Write-Host "wsl : $cmd"
