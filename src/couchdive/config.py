@@ -13,7 +13,7 @@ class ModelCfg(BaseModel):
     base_url: str = "http://127.0.0.1:8080/v1"
     name: str = "local"
     temperature: float = 0.0
-    max_tokens: int = 256
+    max_tokens: int = 384
     coord_mode: Literal["norm1000", "pixel"] = "norm1000"
     timeout_s: float = 60.0
     structured_output: bool = True   # schéma JSON imposé (champ intent en premier)

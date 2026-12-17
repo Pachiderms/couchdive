@@ -100,10 +100,38 @@ def _extract_json(raw: str) -> str:
     return raw[start : end + 1]
 
 
+_TRUNC_SAY = re.compile(r'"type"\s*:\s*"say"\s*,\s*"text"\s*:\s*"((?:[^"\\]|\\.)*)\\?$', re.DOTALL)
+_INTENT = re.compile(r'"intent"\s*:\s*"(repondre|agir)"')
+
+
+def recover_truncated_say(raw: str) -> Step | None:
+    """Réponse `say` coupée par max_tokens (JSON non fermé) : garde le texte reçu.
+
+    Sans danger : say ne touche pas à la machine. Toute autre action coupée reste
+    une erreur (on n'exécute jamais une action incomplète)."""
+    m = _TRUNC_SAY.search(raw.rstrip())
+    if not m:
+        return None
+    try:                                  # (une barre oblique finale coupée est ignorée)
+        text = json.loads(f'"{m.group(1)}"').strip()
+    except json.JSONDecodeError:
+        return None
+    if not text:
+        return None
+    im = _INTENT.search(raw)
+    return Step(intent=im.group(1) if im else None, thought="(réponse coupée)",
+                action=Say(type="say", text=text + " …"))
+
+
 def parse_step(raw: str) -> Step:
     try:
         data = json.loads(_extract_json(raw))
-    except json.JSONDecodeError as e:
+    except (json.JSONDecodeError, ParseError) as e:
+        step = recover_truncated_say(raw)
+        if step is not None:
+            return step
+        if isinstance(e, ParseError):
+            raise
         raise ParseError(f"JSON invalide : {e}") from e
     try:
         return Step.model_validate(data)

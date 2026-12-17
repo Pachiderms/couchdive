@@ -293,3 +293,82 @@ def test_actions_lues_dans_le_schema():
     from couchdive.agent.intent import ACTION_MODELS
 
     assert ACTION_MODELS["click"] is A.Click and ACTION_MODELS["say"] is A.Say
+
+
+# --- corrections après la mesure du 17/12 (ligne « filtre ») ----------------------------------
+
+def test_decision_done_comptee_a_part():
+    """done au lieu d'agir : ni action ni réponse (« fin »), affiché avec son summary."""
+    from couchdive.eval_intent import said_text
+
+    raw = '{"intent":"agir","action":{"type":"done","summary":"Aucune fenêtre ouverte."}}'
+    assert decision_of(raw) == "fin"
+    assert said_text(raw) == "Aucune fenêtre ouverte."
+    from couchdive.eval_intent import Outcome
+    s = score([Outcome("a", "agir", "ordre", "fin", 1.0),
+               Outcome("b", "agir", "ordre", "repondre", 1.0)])
+    assert s["fin_sans_agir"] == 1 and s["repond_a_tort"] == 1 and s["justes"] == 0
+
+
+def test_capture_de_test_avec_fenetre():
+    from couchdive.eval_intent import neutral_screen, window_screen
+
+    a, b = neutral_screen(), window_screen()
+    assert a.size == b.size == (1280, 704)
+    assert a.size[0] % 32 == 0 and a.size[1] % 32 == 0
+    assert a.getpixel((640, 300)) != b.getpixel((640, 300))   # une fenêtre au centre
+
+
+@pytest.mark.parametrize("text", ["Fais défiler la page vers le bas",
+                                  "Pourrais-tu agrandir cette fenêtre ?"])
+def test_defiler_et_agrandir_sont_des_ordres(text):
+    assert classify(text)[0] == "agir"
+
+
+def test_prompt_designe_la_fenetre_active():
+    from couchdive.agent.prompts import ACT_NOTE, SYSTEM_PROMPT
+
+    assert "win+up" in SYSTEM_PROMPT and "scroll" in SYSTEM_PROMPT.split("« la page »")[1]
+    assert "déjà fait" in ACT_NOTE
+    assert "à voix haute" in SYSTEM_PROMPT
+
+
+def test_say_coupe_par_max_tokens_est_garde():
+    from couchdive.agent.actions import parse_step
+
+    raw = ('{"intent":"repondre","thought":"question","risky":false,"action":'
+           '{"type":"say","text":"Appuie sur Win+Maj+S, puis choisis la zone. \\"Impr\\" capture')
+    step = parse_step(raw)
+    assert step.action.type == "say" and step.intent == "repondre"
+    assert step.action.text.startswith("Appuie sur Win+Maj+S") and step.action.text.endswith("…")
+    assert '"Impr" capture' in step.action.text
+    assert decision_of(raw) == "repondre"
+    assert parse_step(raw + "\\").action.type == "say"        # échappement coupé
+
+
+@pytest.mark.parametrize("raw", [
+    '{"intent":"agir","action":{"type":"click","x":12',          # action coupée : jamais exécutée
+    '{"intent":"agir","action":{"type":"type","text":"bonjour',
+    '{"intent":"repondre","action":{"type":"say","text":"',       # rien à dire
+])
+def test_autre_reponse_coupee_reste_une_erreur(raw):
+    from couchdive.agent.actions import ParseError, parse_step
+
+    with pytest.raises(ParseError):
+        parse_step(raw)
+
+
+def test_client_signale_une_reponse_coupee(capsys):
+    from couchdive.model import client as C
+
+    class Comp:
+        def create(self, **kw):
+            class R:
+                choices = [type("c", (), {"finish_reason": "length",
+                                          "message": type("m", (), {"content": "{"})()})()]
+            return R()
+
+    m = C.ModelClient("http://127.0.0.1:1/v1", "x", max_tokens=384)
+    m.client = type("o", (), {"chat": type("c", (), {"completions": Comp()})()})()
+    m.complete([])
+    assert m.last_truncated and "coupée" in capsys.readouterr().out

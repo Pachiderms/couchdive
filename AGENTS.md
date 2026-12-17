@@ -164,6 +164,9 @@ pouvoir se mesurer :
   reprend la demande précédente. Les actions du schéma sont lues dans
   `actions.Action` : une nouvelle action y est prise en compte d'office. Mesure tout changement avec
   `tasks.ps1 eval-intent -Model`, et ajoute la phrase fautive au jeu d'évaluation.
+  La capture de test montre une fenêtre ouverte (`--bureau-vide` : sans fenêtre) ;
+  `fin` = done choisi au lieu d'agir, compté à part. Un `say` coupé par `max_tokens`
+  est gardé (`recover_truncated_say`) ; toute autre action coupée reste une erreur.
 - **Fin de tâche** : `say` et `done` terminent la tâche (une seule réponse).
   Réponse illisible : au plus `MAX_PARSE_RETRIES` réessais, puis fin avec un
   message clair ; même action `MAX_REPEATS` fois d'affilée : fin (`agent/loop.py`).
