@@ -156,9 +156,13 @@ pouvoir se mesurer :
 - **Répondre ou agir** : le modèle commence par `"intent"` (schéma JSON imposé via
   `response_format`, `model.structured_output`). Le pré-filtre `agent/intent.py`
   (`agent.intent_prefilter`) réserve les salutations et questions évidentes à
-  `say` : la machine ne peut pas bouger. `intent: repondre` suivi d'une action
-  n'est jamais exécuté. Dans le doute, répondre et proposer ; un « oui » à une
-  proposition reprend la demande précédente. Mesure tout changement avec
+  `say` : la machine ne peut pas bouger. Un ordre clair (impératif, « peux-tu… »)
+  impose `intent: agir` et une action à la première étape (sans `say` ni `wait`) :
+  laissé libre, Qwen3-VL-8B répondait à 12 ordres sur 15 (mesure du 17/12).
+  `intent: repondre` suivi d'une action n'est jamais exécuté. « Répondre dans le
+  doute » ne vaut que pour les phrases ambiguës ; un « oui » à une proposition
+  reprend la demande précédente. Les actions du schéma sont lues dans
+  `actions.Action` : une nouvelle action y est prise en compte d'office. Mesure tout changement avec
   `tasks.ps1 eval-intent -Model`, et ajoute la phrase fautive au jeu d'évaluation.
 - **Fin de tâche** : `say` et `done` terminent la tâche (une seule réponse).
   Réponse illisible : au plus `MAX_PARSE_RETRIES` réessais, puis fin avec un

@@ -132,13 +132,15 @@ def run_model(model, cfg, config: str, image: Image.Image, log=print) -> list[Ou
     snap = Snapshot([Frame(image, image.width * 2, image.height * 2, 0.0)])
     out = []
     for text, exp, cat in CASES:
-        reply_only = False
+        reply_only = act_only = False
         if config == "filtre":
-            reply_only = classify(text)[0] == "repondre"
+            verdict = classify(text)[0]
+            reply_only, act_only = verdict == "repondre", verdict == "agir"
         msgs = build_messages(text, [], snap, [], cfg.model.coord_mode,
                               cfg.agent.history_steps, cfg.perception.jpeg_quality,
-                              reply_only=reply_only, with_intent=config != "prompt")
-        fmt = response_format(reply_only) if config != "prompt" else None
+                              reply_only=reply_only, with_intent=config != "prompt",
+                              act_only=act_only)
+        fmt = response_format(reply_only, act_only) if config != "prompt" else None
         t0 = time.perf_counter()
         try:
             raw, _ = model.complete(msgs, response_format=fmt)

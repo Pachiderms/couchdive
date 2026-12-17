@@ -183,7 +183,14 @@ def test_ordre_schema_complet():
     agent, q = make(m)
     assert agent.run_task("Ouvre le Bloc-notes") == "ok"
     assert q.done == ["click"]
-    assert m.formats[0]["json_schema"]["schema"]["properties"]["intent"]["enum"] == [
+    first = m.formats[0]["json_schema"]["schema"]
+    assert first["properties"]["intent"]["enum"] == ["agir"]        # ordre : agir imposé
+    types = {v["properties"]["type"].get("const") or v["properties"]["type"]["enum"][0]
+             for v in first["properties"]["action"]["anyOf"]}
+    assert "say" not in types and "wait" not in types and "done" in types
+    assert "C'est un ordre" in m.texts[0]
+    # étapes suivantes : schéma complet (le modèle peut dire qu'il a fini ou poser une question)
+    assert m.formats[1]["json_schema"]["schema"]["properties"]["intent"]["enum"] == [
         "repondre", "agir"]
 
 
@@ -216,8 +223,7 @@ def test_oui_apres_une_proposition_reprend_la_demande():
     assert agent.run_task("oui") == "Ouvert."
     assert q.done == ["hotkey"]
     assert "gestionnaire des tâches" in m.texts[1] and "fais-le" in m.texts[1]
-    assert m.formats[1]["json_schema"]["schema"]["properties"]["intent"]["enum"] == [
-        "repondre", "agir"]
+    assert m.formats[1]["json_schema"]["schema"]["properties"]["intent"]["enum"] == ["agir"]
 
 
 def test_pre_filtre_desactivable():
@@ -257,3 +263,33 @@ def test_decision_of():
     assert decision_of('{"action":{"type":"click","x":1,"y":1}}') == "agir"
     assert decision_of("Bonjour !") == "repondre"
     assert decision_of('{"action":{"type":"vol"}}') == "erreur"
+
+
+@pytest.mark.parametrize("text", [
+    "Ferme cette fenêtre", "Clique sur le bouton Démarrer", "Tape bonjour dans le document",
+    "Monte le son", "Enregistre le fichier", "Mets la vidéo en pause",
+    "Cherche des recettes de crêpes", "Pourrais-tu agrandir cette fenêtre ?",
+    "J'aimerais que tu crées un nouveau dossier sur le bureau",
+    "Montre-moi où est le menu Fichier",
+])
+def test_ordres_rates_au_17_12_imposent_une_action(text):
+    """Ordres auxquels Qwen3-VL-8B a répondu au lieu d'agir (mesure réelle du 17/12)."""
+    assert classify(text)[0] == "agir"
+    m = Scripted({"intent": "agir", "action": CLICK}, {"action": {"type": "done"}})
+    agent, q = make(m)
+    agent.run_task(text)
+    assert m.formats[0]["json_schema"]["schema"]["properties"]["intent"]["enum"] == ["agir"]
+
+
+def test_schema_ordre_sans_say_ni_wait():
+    s = step_schema(act_only=True)
+    types = {v["properties"]["type"].get("const") or v["properties"]["type"]["enum"][0]
+             for v in s["properties"]["action"]["anyOf"]}
+    assert types == set(MACHINE_TYPES) - {"wait"} | {"done"}
+
+
+def test_actions_lues_dans_le_schema():
+    from couchdive.agent import actions as A
+    from couchdive.agent.intent import ACTION_MODELS
+
+    assert ACTION_MODELS["click"] is A.Click and ACTION_MODELS["say"] is A.Say
