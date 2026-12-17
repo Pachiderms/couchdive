@@ -297,8 +297,11 @@ class Agent:
             #    voit l'élément réellement visé, même pour un clic par coordonnées.
             try:
                 tgt = self._resolve_target(a, step, snap, elements)
-            except ValueError as e:      # écran absent des captures
+            except ValueError as e:      # écran absent, element_id hors liste sans x/y
                 history.append(f"{i}: cible invalide ({e}).")
+                self.metrics.log(task_id=task_id, step=i, capture_s=capture_s, uia_s=uia_s,
+                                 model_s=round(model_s, 3), action=a.type, ok=False,
+                                 observed="sans_cible", error=str(e)[:200])
                 continue
             if tgt is None:
                 return self._finish("Arrêté.", "stop")
@@ -335,7 +338,7 @@ class Agent:
                 self.overlay.show_target.emit(pos[0], pos[1], label)
             if self.stop_event.is_set():
                 return self._finish("Arrêté.", "stop")
-            ok = True
+            ok, error = True, ""
             t.lap()   # ne pas compter le temps de confirmation dans exec_s
             ref = self._reference(snap)          # écran juste avant d'agir
             try:
@@ -345,6 +348,7 @@ class Agent:
                     self.executor.execute(a, snap, elements, pos=pos)
             except Exception as e:
                 ok = False
+                error = f"{type(e).__name__}: {e}"[:200]
                 history.append(f"{i}: échec de l'action ({e}).")
             exec_s = t.lap()
             self._task["actions"] += 1
@@ -364,6 +368,8 @@ class Agent:
                 done_ok, text = self._window_outcome(a.op, choice.win)
                 observed = f"{text} ; {observed}"
                 ok = ok and done_ok
+                if not done_ok:
+                    error = text
             if promoted:
                 observed = "clic simple changé en double-clic (ouvrir) ; " + observed
 
@@ -385,7 +391,8 @@ class Agent:
                              action=a.type, decision=decision.value, ok=ok,
                              screens=len(snap.frames), zoom_s=tgt.zoom_s,
                              target_source=tgt.source, win_s=win_s, observed=res.code,
-                             changed_frac=res.changed_frac, settled=res.settled)
+                             changed_frac=res.changed_frac, settled=res.settled,
+                             error=error)
 
         return self._finish("J'ai atteint le nombre maximum d'étapes sans finir.", "max_steps")
 
@@ -450,6 +457,13 @@ class Agent:
             return Target((e.cx, e.cy), e, source="uia")
         x, y = getattr(a, "x", None), getattr(a, "y", None)
         if x is None or y is None:
+            if eid is not None and isinstance(a, Click):
+                # Numéro inventé ou repris d'une étape précédente : sans x et y, le clic
+                # n'aurait aucune cible (avant : « Click sans cible » à l'exécution).
+                listed = (f"la liste va de 0 à {len(elements) - 1}" if elements
+                          else "la liste des éléments est vide")
+                raise ValueError(f"element_id {eid} absent ({listed}) ; donne x et y "
+                                 "sur la capture")
             return Target(None, None, source="")
         frame = snap.frame_for(getattr(a, "screen", None))
         mode = self.cfg.model.coord_mode
