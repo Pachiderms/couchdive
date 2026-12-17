@@ -90,7 +90,8 @@ Windows. Dans chaque PR et chaque compte rendu, sépare clairement :
 
 Vérifié le 16/12/2026 sous Linux : `uv sync` installe tout (dxcam et pywinauto
 sont ignorés hors Windows grâce aux marqueurs `sys_platform`) et
-`uv run pytest -q` donne 8 tests réussis.
+`uv run pytest -q` donne 8 tests réussis. Le 17/12/2026 (Python 3.14) : 31 réussis,
+1 sauté (`ui/overlay.py`, Qt sans libEGL sur la machine Linux).
 
 Pour qu'un test passe sous Linux, garde la logique pure séparée du matériel
 (comme `control/coords.py` et `agent/actions.py`) et laisse les imports
@@ -111,6 +112,10 @@ pouvoir se mesurer :
 
 ## Pièges connus
 
+- **Dépendances transitives facultatives** : dxcam utilise OpenCV (`cv2`) par
+  défaut sans le déclarer ; `opencv-python-headless` est donc listé dans
+  `pyproject.toml`. `tests/test_imports.py` importe chaque module : garde-le à
+  jour, mais il ne voit pas les imports faits dans les constructeurs Windows.
 - **`coord_mode`** (`config.yaml`) dépend de la famille du modèle :
   `norm1000` pour Qwen3-VL / GUI-Owl, `pixel` pour Qwen2.5-VL / UI-TARS-1.5.
   Un mauvais réglage fait tomber tous les clics à côté.

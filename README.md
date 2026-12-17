@@ -57,7 +57,7 @@ https://git-scm.com/download/win.
 git clone https://github.com/Pachiderms/couchdive.git
 cd couchdive
 uv sync
-uv run pytest -q      # doit afficher 8 passed
+uv run pytest -q      # aucun test ne doit échouer
 ```
 
 `uv sync` installe et utilise automatiquement **Python 3.14**, fixé par le
