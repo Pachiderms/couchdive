@@ -20,6 +20,8 @@ from couchdive.control.safety import Decision
 
 STOP_WORDS = ("stop", "arrête", "arrete", "annule", "stoppe")
 YES_WORDS = ("oui", "vas-y", "vas y", "ok", "confirme", "d'accord", "yes")
+MAX_PARSE_RETRIES = 2     # réponses illisibles tolérées d'affilée avant d'abandonner
+MAX_REPEATS = 3           # même action renvoyée N fois d'affilée : l'agent tourne en rond
 
 
 class Agent:
@@ -83,6 +85,8 @@ class Agent:
 
         task_id = uuid.uuid4().hex[:8]
         history: list[str] = []
+        parse_failures = 0
+        last_action, repeats = "", 0
         self.overlay.set_status.emit(f"Tâche : {goal}")
 
         for i in range(self.cfg.agent.max_steps):
@@ -117,21 +121,34 @@ class Agent:
             try:
                 step: Step = parse_step(raw)
             except ParseError as e:
-                history.append(f"{i}: réponse invalide ({e}). Réponds avec le JSON demandé.")
+                parse_failures += 1
                 self.metrics.log(task_id=task_id, step=i, capture_s=capture_s, uia_s=uia_s,
                                  model_s=round(model_s, 3), action="parse_error", ok=False)
+                if parse_failures > MAX_PARSE_RETRIES:
+                    return self._finish(self._unparsed_reply(raw))
+                history.append(f"{i}: réponse invalide ({e}). Réponds UNIQUEMENT avec le JSON "
+                               "demandé ; pour parler à l'utilisateur, utilise l'action say.")
                 continue
+            parse_failures = 0
 
             a = step.action
             self.overlay.set_status.emit(step.thought[:110] or a.type)
 
-            # 4. Actions sans effet sur la machine
+            # 4. Réponses sans effet sur la machine : elles terminent la tâche
+            #    (réponse, question ou information pour l'utilisateur, qui répondra
+            #    par une nouvelle consigne).
             if isinstance(a, Done):
                 return self._finish(a.summary or "C'est fait.")
             if isinstance(a, Say):
-                self.speaker.say(a.text)
-                history.append(f"{i}: dit « {a.text} »")
-                continue
+                return self._finish(a.text)
+
+            # Même action renvoyée plusieurs fois d'affilée : on arrête de tourner en rond.
+            key = a.model_dump_json(exclude_none=True)
+            repeats = repeats + 1 if key == last_action else 1
+            last_action = key
+            if repeats >= MAX_REPEATS:
+                return self._finish("Je tourne en rond : j'arrête cette tâche. "
+                                    "Peux-tu reformuler ou préciser ?")
 
             if self.stop_event.is_set():
                 return self._finish("Arrêté.")
@@ -178,6 +195,15 @@ class Agent:
                              action=a.type, decision=decision.value, ok=ok)
 
         return self._finish("J'ai atteint le nombre maximum d'étapes sans finir.")
+
+    @staticmethod
+    def _unparsed_reply(raw: str) -> str:
+        """Message de fin quand le modèle ne renvoie pas de JSON valide."""
+        text = (raw or "").strip()
+        if text and "{" not in text:
+            # Le modèle a répondu en langage naturel : on le lui laisse dire, une fois.
+            return text[:400]
+        return "Je n'ai pas compris la réponse du modèle. Peux-tu reformuler ?"
 
     def _finish(self, message: str) -> str:
         self.speaker.say(message)

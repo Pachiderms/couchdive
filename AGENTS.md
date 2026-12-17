@@ -127,6 +127,12 @@ pouvoir se mesurer :
   d'images ; sans lui, le modèle ne voit pas la capture.
 - **Une seule image par étape**, historique en texte : c'est ce qui tient le
   budget VRAM (contexte 8192, cache KV q8_0, `-fa on`).
+- **Fin de tâche** : `say` et `done` terminent la tâche (une seule réponse).
+  Réponse illisible : au plus `MAX_PARSE_RETRIES` réessais, puis fin avec un
+  message clair ; même action `MAX_REPEATS` fois d'affilée : fin (`agent/loop.py`).
+- **COM et DPI** : pywinauto est importé au premier `UIAReader.snapshot()`, dans le
+  thread de l'agent (COM en MTA, Qt garde le STA du thread principal).
+  `set_dpi_awareness()` fixe Per-Monitor V2, le même mode que Qt 6.
 - **Arbre UIA lent ou vide** : `UIAReader` coupe à 0,25 s et renvoie une liste
   vide en cas d'erreur ; le modèle doit alors se rabattre sur les coordonnées.
 - **Qt exige le thread principal** : l'overlay tourne dans `main()`, l'agent

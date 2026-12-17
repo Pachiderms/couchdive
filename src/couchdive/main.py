@@ -25,8 +25,15 @@ import threading
 
 def set_dpi_awareness() -> None:
     """Sans ça, Windows met à l'échelle et les clics tombent à côté (écrans 125 %, 150 %…)."""
+    # Per-Monitor V2 : le même mode que Qt 6. Le fixer nous-mêmes, avant Qt et
+    # pywinauto, évite l'avertissement « SetProcessDpiAwarenessContext() failed ».
     try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)   # per-monitor
+        if ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+            return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)   # per-monitor (Windows 8.1+)
     except Exception:
         try:
             ctypes.windll.user32.SetProcessDPIAware()
