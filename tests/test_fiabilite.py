@@ -648,7 +648,8 @@ class OwnTerminal(Windows):
         super().__init__([WinInfo(w.hwnd, w.title, w.process, id=w.id) for w in ws])
 
     def foreground_is_own(self):
-        return True
+        # Une mise au premier plan réussie fait passer le terminal en arrière-plan.
+        return not any(op == "focus" for op, _ in self.applied)
 
 
 class UiaSpy(Uia):
@@ -696,3 +697,63 @@ def test_stats_depuis_une_date_et_exemples():
     assert [r["goal"] for r in recent] == ["ouvre Paint", "que vois-tu"]
     assert examples(recent, "loop") == ["ouvre Paint"]
     assert since(rows, "") == rows
+
+
+# --- terminal de l'agent ------------------------------------------------------------
+
+def test_fenetre_de_l_agent_reconnue():
+    from couchdive.control.windows import AGENT_TITLE, is_agent_window, is_terminal_process
+
+    # Terminal Windows qui n'est pas un parent de l'agent (PowerShell lancé du menu
+    # Démarrer, confié au Terminal) : reconnu par son titre ou par la fenêtre relevée.
+    assert is_agent_window(9, 777, f"{AGENT_TITLE} - Windows PowerShell", {1}, set())
+    assert is_agent_window(9, 777, "Windows PowerShell", {1}, {9})
+    assert is_agent_window(9, 1, "x", {1}, set())
+    assert not is_agent_window(9, 777, "Accueil - Explorateur", {1}, {8})
+    assert is_terminal_process("WindowsTerminal.exe") and not is_terminal_process("explorer.exe")
+
+
+class StuckTerminal(OwnTerminal):
+    """Windows refuse de changer le premier plan : le terminal reste devant."""
+
+    def foreground_is_own(self):
+        return True
+
+
+def test_jamais_de_frappe_dans_le_terminal_de_l_agent():
+    ws = StuckTerminal(wins())
+    model = Model(("aller", {"type": "hotkey", "keys": ["ctrl", "l"]}),
+                  ("taper", {"type": "type", "text": "shell:downloads", "submit": True}),
+                  ("ok", {"type": "done", "summary": "?"}))
+    a, ex, met = agent(model, windows=ws)
+    a.run_task("va dans les téléchargements")
+    assert ex.done == []                          # aucune touche envoyée
+    assert [r["action"] for r in met.rows] == ["terminal_agent", "terminal_agent"]
+    assert "terminal de l'agent est au premier plan" in model.texts[1]
+
+
+def test_raccourci_windows_permis_avec_le_terminal_devant():
+    ws = StuckTerminal(wins())
+    model = Model(("explorateur", {"type": "hotkey", "keys": ["win", "e"]}),
+                  ("ok", {"type": "done", "summary": "ouvert"}))
+    a, ex, _ = agent(model, windows=ws)
+    a.run_task("ouvre l'explorateur")
+    assert [d.type for d in ex.done] == ["hotkey"]
+
+
+def test_clic_sur_le_terminal_de_l_agent_refuse():
+    class Ws(Windows):
+        def own_window_at(self, x, y):
+            return True
+
+    model = Model(("clic", {"type": "click", "x": 500, "y": 500, "target": "dossier"}),
+                  ("ok", {"type": "done", "summary": "?"}))
+    a, ex, met = agent(model, windows=Ws(wins()))
+    a.run_task("clique sur le dossier")
+    assert ex.done == [] and met.rows[0]["action"] == "terminal_agent"
+
+
+def test_prompt_ne_pas_rouvrir():
+    snap = Snapshot([Frame(Image.new("RGB", (64, 36)), 2560, 1440, 0.0)])
+    system = build_messages("x", [], snap, [], "norm1000", 6)[0]["content"]
+    assert "au lieu d'en ouvrir une autre" in system

@@ -92,6 +92,16 @@ def main() -> None:
     if args.no_overlay:
         cfg.overlay.enabled = False
 
+    # Fenêtre du terminal de l'agent relevée tout de suite, quand elle est encore au
+    # premier plan : l'agent n'y tapera jamais et ne la proposera jamais au modèle.
+    wm = WindowManager(cfg.perception.max_windows) if cfg.perception.list_windows else None
+    if wm is not None:
+        try:
+            print(f"[fenêtres] terminal de l'agent : {wm.mark_own_console() or 'non trouvé'}",
+                  flush=True)
+        except Exception as e:
+            print(f"[fenêtres] terminal de l'agent non relevé : {e}", flush=True)
+
     model = ModelClient(cfg.model.base_url, cfg.model.name,
                         cfg.model.temperature, cfg.model.max_tokens, cfg.model.timeout_s,
                         cfg.model.structured_output)
@@ -147,8 +157,7 @@ def main() -> None:
                               cfg.perception.multi_max_width, cfg.perception.max_screens,
                               cfg.perception.align),
         uia=UIAReader(cfg.perception.uia_max_elements, cfg.perception.uia_time_budget_s) if cfg.perception.use_uia else None,
-        windows=(WindowManager(cfg.perception.max_windows)
-                 if cfg.perception.list_windows else None),
+        windows=wm,
         media=(MediaReader(cfg.perception.media_timeout_s)
                if cfg.perception.read_media else None),
         executor=executor,
