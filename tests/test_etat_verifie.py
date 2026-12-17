@@ -308,3 +308,12 @@ def test_dossier_inconnu_n_ouvre_rien():
     a.folders = folders
     a.run_task("ouvre le dossier truc")
     assert folders.opened == [] and "dossier inconnu" in model.texts[1]
+
+
+def test_message_de_boucle_avec_le_blocage():
+    from couchdive.agent.loop import loop_message
+
+    h = ["0: non exécuté : le terminal de l'agent est au premier plan : les touches "
+         "n'ont pas été envoyées. Mets d'abord la bonne fenêtre au premier plan"]
+    assert "Bloqué : le terminal de l'agent est au premier plan" in loop_message(h)
+    assert loop_message(["0: ok"]).endswith("préciser ?")
