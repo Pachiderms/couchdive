@@ -6,8 +6,7 @@ import threading
 import time
 
 from couchdive.agent.actions import Action, Click, Hotkey, Point, Scroll, TypeText, Wait
-from couchdive.control.coords import model_to_screen
-from couchdive.perception.screen import Frame
+from couchdive.perception.screen import Snapshot
 from couchdive.perception.uia import UIElement
 
 
@@ -61,16 +60,17 @@ class Executor:
         return self.stop_event.is_set()
 
     # --- résolution de la cible -------------------------------------------------
-    def target(self, action, frame: Frame, elements: list[UIElement]) -> tuple[int, int] | None:
+    def target(self, action, snap: Snapshot, elements: list[UIElement]) -> tuple[int, int] | None:
+        """Cible en pixels du bureau virtuel (négatifs possibles à gauche / au-dessus)."""
         eid = getattr(action, "element_id", None)
         if eid is not None and 0 <= eid < len(elements):
-            e = elements[eid]
+            e = elements[eid]              # UIA donne déjà des coordonnées du bureau virtuel
             return e.cx, e.cy
         x, y = getattr(action, "x", None), getattr(action, "y", None)
         if x is None or y is None:
             return None
-        return model_to_screen(x, y, self.coord_mode, frame.img_w, frame.img_h,
-                               frame.screen_w, frame.screen_h)
+        frame = snap.frame_for(getattr(action, "screen", None))
+        return frame.to_desktop(x, y, self.coord_mode)
 
     # --- primitives -------------------------------------------------------------
     def _move(self, x: int, y: int) -> None:
@@ -96,11 +96,11 @@ class Executor:
         raise ValueError(f"Touche inconnue : {name}")
 
     # --- exécution --------------------------------------------------------------
-    def execute(self, action: Action, frame: Frame, elements: list[UIElement]) -> None:
+    def execute(self, action: Action, snap: Snapshot, elements: list[UIElement]) -> None:
         if self._stopped():
             return
         if isinstance(action, Click):
-            pos = self.target(action, frame, elements)
+            pos = self.target(action, snap, elements)
             if pos is None:
                 raise ValueError("Click sans cible")
             self._move(*pos)
@@ -133,7 +133,7 @@ class Executor:
                 self._end_inject()
 
         elif isinstance(action, Scroll):
-            pos = self.target(action, frame, elements)
+            pos = self.target(action, snap, elements)
             if pos:
                 self._move(*pos)
             self.mouse.scroll(0, action.dy)

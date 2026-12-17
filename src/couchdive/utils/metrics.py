@@ -7,16 +7,25 @@ import time
 from pathlib import Path
 
 FIELDS = ["ts", "task_id", "step", "capture_s", "uia_s", "model_s", "exec_s",
-          "settle_s", "total_s", "action", "decision", "ok"]
+          "settle_s", "total_s", "action", "decision", "ok", "screens"]
 
 
 class Metrics:
     def __init__(self, csv_path: str):
         self.path = Path(csv_path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.path.exists() and self._header() != FIELDS:
+            # Colonnes changées depuis le dernier lancement : on garde l'ancien journal
+            # à part plutôt que de mélanger deux formats dans le même fichier.
+            old = self.path.with_name(f"{self.path.stem}.{time.strftime('%Y%m%d-%H%M%S')}.csv")
+            self.path.rename(old)
         if not self.path.exists():
             with self.path.open("w", newline="", encoding="utf-8") as f:
                 csv.DictWriter(f, FIELDS).writeheader()
+
+    def _header(self) -> list[str]:
+        with self.path.open(newline="", encoding="utf-8") as f:
+            return next(csv.reader(f), [])
 
     def log(self, **row) -> None:
         row.setdefault("ts", time.strftime("%Y-%m-%d %H:%M:%S"))

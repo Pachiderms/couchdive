@@ -6,6 +6,7 @@
   .\tasks.ps1 sync
   .\tasks.ps1 server            # lance llama-server dans WSL2
   .\tasks.ps1 run               # agent sans voix
+  .\tasks.ps1 monitors          # liste les écrans
   .\tasks.ps1 server -Port 8081 -HfModel ggml-org/UI-TARS-1.5-7B-GGUF:Q4_K_M
 
   Si PowerShell refuse le script :
@@ -14,7 +15,7 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet("help", "sync", "test", "run", "run-voice", "run-no-overlay",
-                 "mic", "server", "vram", "clean")]
+                 "mic", "monitors", "server", "vram", "clean")]
     [string]$Task = "help",
     [string]$Config = "config.yaml",
     [string]$LlamaDir = "~/llama.cpp",          # chemin dans WSL2
@@ -48,6 +49,7 @@ switch ($Task) {
         Write-Host "  run-voice       Lance l'agent avec voix et overlay"
         Write-Host "  run-no-overlay  Lance l'agent sans voix ni overlay Qt"
         Write-Host "  mic             Teste le micro (liste, enregistre 5 s, niveau) ; -Device n°"
+        Write-Host "  monitors        Liste les écrans (numéros, tailles, positions, échelles)"
         Write-Host "  server          Lance llama-server dans WSL2 (port $Port)"
         Write-Host "  vram            Affiche l'occupation de la VRAM"
         Write-Host "  clean           Supprime .venv, caches et journaux"
@@ -62,6 +64,7 @@ switch ($Task) {
         if ($Device) { $micArgs += @("--device", $Device) }
         Invoke-Checked "uv" $micArgs
     }
+    "monitors"       { Invoke-Checked "uv" @("run", "python", "-m", "couchdive.perception.monitors") }
     "server" {
         $cmd = "cd $LlamaDir && ./build/bin/llama-server -hf $HfModel --host $BindHost --port $Port $ServerFlags"
         Write-Host "wsl : $cmd"

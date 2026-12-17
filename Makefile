@@ -17,7 +17,7 @@ CTX       ?= 8192
 SERVER_FLAGS ?= -ngl 99 -c $(CTX) -fa on --cache-type-k q8_0 --cache-type-v q8_0
 
 .DEFAULT_GOAL := help
-.PHONY: help sync test run run-voice run-no-overlay mic server vram clean
+.PHONY: help sync test run run-voice run-no-overlay mic monitors server vram clean
 
 help: ## Affiche cette aide
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-15s %s\n", $$1, $$2}'
@@ -39,6 +39,9 @@ run-no-overlay: ## Lance l'agent sans voix ni overlay Qt — Windows
 
 mic: ## Teste le micro : liste les entrées, enregistre 5 s, affiche le niveau (DEVICE=n°)
 	$(UV) run python -m couchdive.voice.mic --config $(CONFIG) $(if $(DEVICE),--device "$(DEVICE)")
+
+monitors: ## Liste les écrans : numéros, tailles, positions, échelles — Windows
+	$(UV) run python -m couchdive.perception.monitors
 
 server: ## Lance llama-server (WSL2/Linux), port 8080 par défaut
 	$(LLAMA_BIN) -hf $(HF_MODEL) --host $(HOST) --port $(PORT) $(SERVER_FLAGS)

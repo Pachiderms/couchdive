@@ -45,7 +45,8 @@ src/couchdive/
   agent/loop.py         boucle principale (percevoir → décider → garde-fous → agir)
   agent/actions.py      schéma JSON des actions + parse_step()
   agent/prompts.py      prompt système et messages multimodaux
-  perception/screen.py  capture dxcam, redimensionnement, détection de stabilité
+  perception/screen.py  capture dxcam par écran (Snapshot), redimensionnement, stabilité
+  perception/monitors.py écrans, disposition du bureau virtuel, choix (tasks.ps1 monitors)
   perception/uia.py     éléments cliquables de la fenêtre active (pywinauto)
   model/client.py       client llama-server (API compatible OpenAI)
   control/executor.py   souris / clavier (pynput)
@@ -56,7 +57,7 @@ src/couchdive/
   voice/audio.py        choix du micro, rééchantillonnage, niveaux (pur)
   voice/mic.py          diagnostic du micro (tasks.ps1 mic)
   voice/tts.py          synthèse vocale (pyttsx3 ou kokoro)
-  ui/overlay.py         calque transparent PyQt6
+  ui/overlay.py         calques transparents PyQt6, un par écran
   ui/null_bridge.py     remplaçant sans Qt (--no-overlay)
   utils/metrics.py      journal CSV des latences (logs/steps.csv)
 config.yaml             réglages (modèle, perception, voix, sécurité…)
@@ -80,6 +81,7 @@ uv run couchdive                    # terminal 2 : voix + overlay
 uv run couchdive --no-voice         # commandes tapées (débogage)
 uv run couchdive --no-overlay       # sans Qt
 python scripts/check_vram.py [--watch]
+.\tasks.ps1 monitors               # numéros, tailles et positions des écrans
 ```
 
 ## Testé ou non testé : toujours le dire
@@ -127,8 +129,16 @@ pouvoir se mesurer :
   ou tout clic, sinon les clics sont décalés sur les écrans à 125 % ou 150 %.
 - **mmproj** : llama-server a besoin du GGUF **et** de son projecteur
   d'images ; sans lui, le modèle ne voit pas la capture.
-- **Une seule image par étape**, historique en texte : c'est ce qui tient le
-  budget VRAM (contexte 8192, cache KV q8_0, `-fa on`).
+- **Une seule image par étape par défaut** (`perception.monitors: active`),
+  historique en texte : c'est ce qui tient le budget VRAM (contexte 8192, cache
+  KV q8_0, `-fa on`). `all` envoie une image par écran (`multi_max_width`,
+  `max_screens`) ; coût dans `docs/VRAM_BUDGET.md`.
+- **Plusieurs écrans** : toutes les coordonnées d'exécution sont en pixels
+  physiques du **bureau virtuel** (négatives pour un écran à gauche ou au-dessus
+  du principal). Une capture porte son `Monitor` (origine, taille) et
+  `Frame.to_desktop()` fait la conversion ; les éléments UIA y sont déjà. Les
+  écrans sont numérotés à partir de 1 (`tasks.ps1 monitors`), et le champ
+  `screen` des actions désigne l'écran des coordonnées (sinon : l'écran actif).
 - **Fin de tâche** : `say` et `done` terminent la tâche (une seule réponse).
   Réponse illisible : au plus `MAX_PARSE_RETRIES` réessais, puis fin avec un
   message clair ; même action `MAX_REPEATS` fois d'affilée : fin (`agent/loop.py`).

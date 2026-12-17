@@ -161,6 +161,14 @@ une partie du nom) dans `voice.input_device` de `config.yaml`. En mode voix, les
 lignes `[voix]` montrent le micro utilisé, le niveau, la parole détectée et le texte
 compris.
 
+**Plusieurs écrans ?** `.\tasks.ps1 monitors` liste les écrans avec leur numéro,
+leur taille, leur position et leur échelle. Par défaut, l'agent ne regarde que
+l'écran actif (celui de la fenêtre au premier plan, sinon celui du curseur) : une
+seule image, le plus rapide et le plus précis. Pour qu'il voie tous les écrans, mets
+`perception.monitors: all` dans `config.yaml` (ou une liste, ex. `[1, 2]`) : il
+reçoit alors une image par écran et précise l'écran visé dans ses clics. Coût en
+VRAM et en latence : `docs/VRAM_BUDGET.md`.
+
 Les réglages se changent en paramètres, par exemple
 `.\tasks.ps1 server -Port 8081 -HfModel <dépôt:quant> -LlamaDir ~/llama.cpp`.
 Si PowerShell refuse le script : `powershell -ExecutionPolicy Bypass -File .\tasks.ps1 run`.
@@ -199,7 +207,8 @@ src/couchdive/
   agent/loop.py         ★ boucle principale
   agent/actions.py      schéma JSON des actions + parseur
   agent/prompts.py      prompt système et messages multimodaux
-  perception/screen.py  capture dxcam, redimensionnement, détection de stabilité
+  perception/screen.py  capture dxcam par écran, redimensionnement, stabilité
+  perception/monitors.py écrans et bureau virtuel (tasks.ps1 monitors)
   perception/uia.py     éléments cliquables de la fenêtre active
   model/client.py       client llama-server (API OpenAI)
   control/executor.py   souris / clavier
@@ -207,7 +216,7 @@ src/couchdive/
   control/safety.py     arrêt d'urgence, confirmations, listes blanche/noire
   voice/stt.py          micro -> texte, détection de début de parole
   voice/tts.py          synthèse vocale
-  ui/overlay.py         calque transparent (Qt)
+  ui/overlay.py         calques transparents, un par écran (Qt)
   ui/null_bridge.py     remplaçant sans Qt (--no-overlay)
   utils/metrics.py      journal CSV des latences
 scripts/                lancement du serveur, contrôle VRAM

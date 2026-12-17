@@ -1,14 +1,18 @@
-"""Capture d'écran rapide (dxcam, Desktop Duplication API) et redimensionnement."""
+"""Capture d'écran rapide (dxcam, Desktop Duplication API), un ou plusieurs écrans."""
 
 from __future__ import annotations
 
 import base64
 import io
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from PIL import Image
+
+
+from couchdive.control.coords import model_to_desktop
+from couchdive.perception.monitors import Monitor
 
 
 @dataclass
@@ -17,6 +21,7 @@ class Frame:
     screen_w: int            # taille réelle de l'écran en pixels physiques
     screen_h: int
     timestamp: float
+    monitor: Monitor | None = None   # écran capturé (None : écran unique, origine 0,0)
 
     @property
     def img_w(self) -> int:
@@ -25,6 +30,19 @@ class Frame:
     @property
     def img_h(self) -> int:
         return self.image.height
+
+    @property
+    def left(self) -> int:
+        return self.monitor.left if self.monitor else 0
+
+    @property
+    def top(self) -> int:
+        return self.monitor.top if self.monitor else 0
+
+    def to_desktop(self, x: float, y: float, coord_mode: str) -> tuple[int, int]:
+        """Coordonnées du modèle sur cette capture -> pixels du bureau virtuel."""
+        return model_to_desktop(x, y, coord_mode, self.img_w, self.img_h,
+                                self.screen_w, self.screen_h, self.left, self.top)
 
     def to_data_url(self, quality: int = 85) -> str:
         buf = io.BytesIO()
@@ -36,6 +54,38 @@ class Frame:
         return np.asarray(self.image.convert("L").resize((size, size)), dtype=np.float32)
 
 
+@dataclass
+class Snapshot:
+    """Captures d'une étape : une par écran envoyé, l'écran actif en premier."""
+    frames: list[Frame]
+    active: int | None = None            # numéro de l'écran actif
+    monitors: list[Monitor] = field(default_factory=list)   # tous les écrans présents
+
+    @property
+    def multi(self) -> bool:
+        return len(self.frames) > 1
+
+    def frame_for(self, screen: int | None) -> Frame:
+        """Capture visée par une action. Sans `screen` : la première (écran actif)."""
+        if screen is None or len(self.frames) == 1 and self.frames[0].monitor is None:
+            return self.frames[0]
+        for f in self.frames:
+            if f.monitor is not None and f.monitor.index == screen:
+                return f
+        shown = [f.monitor.index for f in self.frames if f.monitor is not None]
+        raise ValueError(f"écran {screen} absent des captures (envoyés : {shown})")
+
+    def thumbs(self, size: int = 64) -> list[np.ndarray]:
+        return [f.thumb(size) for f in self.frames]
+
+
+def screen_change(before: list[np.ndarray], after: list[np.ndarray]) -> float:
+    """Écart moyen le plus fort entre deux séries de miniatures (un écran qui bouge suffit)."""
+    if len(before) != len(after):
+        return float("inf")
+    return max((float(np.abs(a - b).mean()) for a, b in zip(before, after)), default=0.0)
+
+
 def resize_to_width(img: Image.Image, max_width: int) -> Image.Image:
     if img.width <= max_width:
         return img
@@ -43,47 +93,98 @@ def resize_to_width(img: Image.Image, max_width: int) -> Image.Image:
     return img.resize((max_width, h), Image.Resampling.LANCZOS)
 
 
+def find_dxcam_output(outputs: list[list], device: str) -> tuple[int, int] | None:
+    """(carte, sortie) dxcam dont le nom GDI est `device` (ex. DISPLAY2)."""
+    want = device.rstrip("\x00").upper()
+    for didx, outs in enumerate(outputs):
+        for oidx, out in enumerate(outs):
+            name = str(getattr(out, "devicename", "") or "").rstrip("\x00").upper()
+            if name == want:
+                return didx, oidx
+    return None
+
+
 class ScreenCapture:
-    def __init__(self, monitor: int = 0, max_width: int = 1280):
+    """Capture dxcam d'un ou plusieurs écrans (voir `perception.monitors`)."""
+
+    def __init__(self, monitors="active", max_width: int = 1280,
+                 multi_max_width: int = 1024, max_screens: int = 3):
         import dxcam  # Windows uniquement
 
-        self.cam = dxcam.create(output_idx=monitor, output_color="RGB")
+        from couchdive.perception.monitors import list_monitors, parse_monitor_spec
+
+        self._dxcam = dxcam
+        self.spec = monitors
+        parse_monitor_spec(monitors)        # erreur claire au démarrage si invalide
         self.max_width = max_width
-        self._last: np.ndarray | None = None
+        self.multi_max_width = multi_max_width
+        self.max_screens = max_screens
+        self.monitors = list_monitors()
+        self._cams: dict[int, object] = {}
+        self._last: dict[int, np.ndarray] = {}
 
-    def grab(self) -> Frame:
-        arr = self.cam.grab()
-        if arr is None:                      # dxcam renvoie None si l'écran n'a pas changé
-            if self._last is None:
-                time.sleep(0.05)
-                return self.grab()
-            arr = self._last
-        self._last = arr
+    # --- écrans -----------------------------------------------------------------
+    def _camera(self, m: Monitor):
+        cam = self._cams.get(m.index)
+        if cam is not None:
+            return cam
+        factory = getattr(self._dxcam, "__factory", None)
+        where = find_dxcam_output(getattr(factory, "outputs", []), m.device) if factory else None
+        if where is None:
+            # Repli : ordre des sorties de la première carte (peut se tromper d'écran).
+            print(f"[écrans] sortie dxcam de {m.device} introuvable, repli sur l'ordre.",
+                  flush=True)
+            where = (0, m.index - 1)
+        cam = self._dxcam.create(device_idx=where[0], output_idx=where[1], output_color="RGB")
+        self._cams[m.index] = cam
+        return cam
+
+    def _grab_one(self, m: Monitor, max_width: int) -> Frame:
+        cam = self._camera(m)
+        arr = cam.grab()
+        tries = 0
+        while arr is None:               # dxcam renvoie None si l'écran n'a pas changé
+            if m.index in self._last:
+                arr = self._last[m.index]
+                break
+            tries += 1
+            if tries > 40:
+                raise RuntimeError(f"capture impossible de l'{m.label().lower()}")
+            time.sleep(0.05)
+            arr = cam.grab()
+        self._last[m.index] = arr
         full = Image.fromarray(arr)
-        return Frame(
-            image=resize_to_width(full, self.max_width),
-            screen_w=full.width,
-            screen_h=full.height,
-            timestamp=time.perf_counter(),
-        )
+        return Frame(image=resize_to_width(full, max_width), screen_w=full.width,
+                     screen_h=full.height, timestamp=time.perf_counter(), monitor=m)
 
-    def wait_until_settled(self, before: Frame, timeout_s: float, threshold: float = 1.5,
-                           stop_event=None) -> Frame:
+    def _grab(self, chosen: list[Monitor], active: int | None) -> Snapshot:
+        width = self.max_width if len(chosen) == 1 else self.multi_max_width
+        return Snapshot([self._grab_one(m, width) for m in chosen], active, self.monitors)
+
+    def grab(self) -> Snapshot:
+        from couchdive.perception.monitors import active_monitor, select_monitors
+
+        act = active_monitor(self.monitors).index
+        chosen = select_monitors(self.spec, self.monitors, act, self.max_screens)
+        return self._grab(chosen, act)
+
+    def wait_until_settled(self, before: Snapshot, timeout_s: float, threshold: float = 1.5,
+                           stop_event=None) -> Snapshot:
         """Attend que l'écran change puis se stabilise (fin d'animation / de chargement)."""
+        chosen = [f.monitor for f in before.frames if f.monitor is not None]
         deadline = time.perf_counter() + timeout_s
-        prev = before.thumb()
-        frame = before
+        prev = before.thumbs()
+        snap = before
         stable = 0
         while time.perf_counter() < deadline:
             if stop_event is not None and stop_event.wait(0.08):
                 break
             if stop_event is None:
                 time.sleep(0.08)
-            frame = self.grab()
-            cur = frame.thumb()
-            diff = float(np.abs(cur - prev).mean())
-            stable = stable + 1 if diff < threshold else 0
+            snap = self._grab(chosen, before.active)
+            cur = snap.thumbs()
+            stable = stable + 1 if screen_change(prev, cur) < threshold else 0
             if stable >= 2:
                 break
             prev = cur
-        return frame
+        return snap

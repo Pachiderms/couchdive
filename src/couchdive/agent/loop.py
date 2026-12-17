@@ -1,7 +1,8 @@
 """Boucle principale de l'agent : percevoir -> décider -> vérifier -> agir -> attendre.
 
 Points clés :
-- Une seule capture par étape ; l'historique est gardé en texte (économise la VRAM).
+- Une capture par écran envoyé (un seul par défaut : l'écran actif) ; l'historique
+  est gardé en texte (économise la VRAM).
 - Une nouvelle phrase de l'utilisateur pendant une tâche la corrige ou l'arrête.
 - Toute action sensible passe par une confirmation explicite.
 """
@@ -104,13 +105,13 @@ class Agent:
 
             t = Timer()
             # 2. Percevoir
-            frame = self.capture.grab()
+            snap = self.capture.grab()
             capture_s = t.lap()
             elements = self.uia.snapshot() if self.uia else []
             uia_s = t.lap()
 
             # 3. Décider
-            messages = build_messages(goal, history, frame, elements,
+            messages = build_messages(goal, history, snap, elements,
                                       self.cfg.model.coord_mode, self.cfg.agent.history_steps,
                                       self.cfg.perception.jpeg_quality)
             out = self._complete(messages)
@@ -167,7 +168,11 @@ class Agent:
                 continue
 
             # 6. Montrer puis agir
-            pos = self.executor.target(a, frame, elements)
+            try:
+                pos = self.executor.target(a, snap, elements)
+            except ValueError as e:      # écran absent des captures
+                history.append(f"{i}: cible invalide ({e}).")
+                continue
             if pos:
                 label = a.label if isinstance(a, Point) else a.type
                 self.overlay.show_target.emit(pos[0], pos[1], label)
@@ -176,14 +181,14 @@ class Agent:
             ok = True
             t.lap()   # ne pas compter le temps de confirmation dans exec_s
             try:
-                self.executor.execute(a, frame, elements)
+                self.executor.execute(a, snap, elements)
             except Exception as e:
                 ok = False
                 history.append(f"{i}: échec de l'action ({e}).")
             exec_s = t.lap()
 
             # 7. Attendre que l'écran se stabilise (la vérification se fait à l'étape suivante)
-            self.capture.wait_until_settled(frame, self.cfg.agent.settle_timeout_s,
+            self.capture.wait_until_settled(snap, self.cfg.agent.settle_timeout_s,
                                             stop_event=self.stop_event)
             settle_s = t.lap()
 
@@ -192,7 +197,8 @@ class Agent:
             self.metrics.log(task_id=task_id, step=i, capture_s=capture_s, uia_s=uia_s,
                              model_s=round(model_s, 3), exec_s=exec_s, settle_s=settle_s,
                              total_s=round(capture_s + uia_s + model_s + exec_s + settle_s, 3),
-                             action=a.type, decision=decision.value, ok=ok)
+                             action=a.type, decision=decision.value, ok=ok,
+                             screens=len(snap.frames))
 
         return self._finish("J'ai atteint le nombre maximum d'étapes sans finir.")
 

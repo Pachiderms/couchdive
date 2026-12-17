@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 
 class ModelCfg(BaseModel):
@@ -19,11 +19,22 @@ class ModelCfg(BaseModel):
 
 
 class PerceptionCfg(BaseModel):
-    monitor: int = 0
-    max_width: int = 1280
+    # Écrans envoyés au modèle : "active", "primary", "all" ou numéros ([1, 2]).
+    monitors: str | int | list[int] = "active"
+    max_width: int = 1280          # largeur de la capture quand un seul écran est envoyé
+    multi_max_width: int = 1024    # largeur de chaque capture quand plusieurs sont envoyées
+    max_screens: int = 3           # plafond d'images par étape (budget VRAM)
     jpeg_quality: int = 85
     use_uia: bool = True
     uia_max_elements: int = 80
+
+    @field_validator("monitors")
+    @classmethod
+    def _check_monitors(cls, v):
+        from couchdive.perception.monitors import parse_monitor_spec
+
+        parse_monitor_spec(v)
+        return v
 
 
 class VoiceCfg(BaseModel):
