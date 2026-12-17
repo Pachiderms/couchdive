@@ -21,8 +21,23 @@ class UIElement:
     id: int
     name: str
     control_type: str
-    cx: int                 # centre en pixels écran physiques
+    cx: int                 # centre en pixels physiques du bureau virtuel
     cy: int
+    left: int | None = None  # rectangle (pixels physiques du bureau virtuel)
+    top: int | None = None
+    right: int | None = None
+    bottom: int | None = None
+
+    @property
+    def has_rect(self) -> bool:
+        return None not in (self.left, self.top, self.right, self.bottom)
+
+    def contains(self, x: float, y: float) -> bool:
+        return self.has_rect and self.left <= x < self.right and self.top <= y < self.bottom
+
+    @property
+    def area(self) -> int:
+        return (self.right - self.left) * (self.bottom - self.top) if self.has_rect else 0
 
 
 def format_elements(elements: list[UIElement]) -> str:
@@ -79,6 +94,7 @@ class UIAReader:
                     control_type=ctype,
                     cx=(r.left + r.right) // 2,
                     cy=(r.top + r.bottom) // 2,
+                    left=r.left, top=r.top, right=r.right, bottom=r.bottom,
                 ))
             return out
         except Exception:

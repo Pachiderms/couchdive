@@ -24,6 +24,7 @@ class Click(BaseModel):
     button: Literal["left", "right"] = "left"
     double: bool = False
     screen: Optional[int] = None          # écran des coordonnées (plusieurs captures)
+    target: str = ""                      # description courte de la cible (passage zoom)
 
 
 class TypeText(BaseModel):

@@ -96,11 +96,13 @@ class Executor:
         raise ValueError(f"Touche inconnue : {name}")
 
     # --- exécution --------------------------------------------------------------
-    def execute(self, action: Action, snap: Snapshot, elements: list[UIElement]) -> None:
+    def execute(self, action: Action, snap: Snapshot, elements: list[UIElement],
+                pos: tuple[int, int] | None = None) -> None:
+        """`pos` : cible déjà résolue (zoom, aimantation UIA) ; sinon calculée ici."""
         if self._stopped():
             return
         if isinstance(action, Click):
-            pos = self.target(action, snap, elements)
+            pos = pos or self.target(action, snap, elements)
             if pos is None:
                 raise ValueError("Click sans cible")
             self._move(*pos)
@@ -133,7 +135,7 @@ class Executor:
                 self._end_inject()
 
         elif isinstance(action, Scroll):
-            pos = self.target(action, snap, elements)
+            pos = pos or self.target(action, snap, elements)
             if pos:
                 self._move(*pos)
             self.mouse.scroll(0, action.dy)

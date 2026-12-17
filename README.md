@@ -169,6 +169,11 @@ seule image, le plus rapide et le plus précis. Pour qu'il voie tous les écrans
 reçoit alors une image par écran et précise l'écran visé dans ses clics. Coût en
 VRAM et en latence : `docs/VRAM_BUDGET.md`.
 
+**L'agent clique à côté ?** `.\tasks.ps1 calibrate` mesure l'erreur en pixels sur une
+mire (ou sur la fenêtre au premier plan avec `-Screen`) et dit si elle vient de la
+chaîne de coordonnées ou du modèle. `debug.save_clicks: true` enregistre chaque clic
+dans `logs/debug/`. Détails et choix du modèle : `docs/PRECISION.md`.
+
 Les réglages se changent en paramètres, par exemple
 `.\tasks.ps1 server -Port 8081 -HfModel <dépôt:quant> -LlamaDir ~/llama.cpp`.
 Si PowerShell refuse le script : `powershell -ExecutionPolicy Bypass -File .\tasks.ps1 run`.
@@ -207,6 +212,8 @@ src/couchdive/
   agent/loop.py         ★ boucle principale
   agent/actions.py      schéma JSON des actions + parseur
   agent/prompts.py      prompt système et messages multimodaux
+  agent/grounding.py    précision des clics (zoom, aimantation UIA)
+  calibrate.py          mesure de la précision des clics
   perception/screen.py  capture dxcam par écran, redimensionnement, stabilité
   perception/monitors.py écrans et bureau virtuel (tasks.ps1 monitors)
   perception/uia.py     éléments cliquables de la fenêtre active
