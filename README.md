@@ -60,6 +60,12 @@ uv sync
 uv run pytest -q      # doit afficher 8 passed
 ```
 
+`uv sync` installe et utilise automatiquement **Python 3.14**, fixé par le
+fichier `.python-version` (versions acceptées : 3.12 à 3.14). Python 3.15 n'est
+pas encore pris en charge par toutes les dépendances (onnxruntime). Si un
+premier `uv sync` a échoué avec une autre version, supprime le dossier `.venv`
+puis relance `uv sync`.
+
 Clone le dépôt sur le disque Windows (par exemple `C:\dev\couchdive`), pas dans
 le système de fichiers de WSL2.
 
