@@ -42,9 +42,6 @@ Actions possibles :
   (N et titre copiés de la liste des fenêtres ; sans les deux : fenêtre active)
 - {"type":"media","op":"pause"|"play"|"next"|"previous","app":"Spotify"}
   (musique ou vidéo, même sur un autre écran ; "app" facultatif : sinon le lecteur qui joue)
-- {"type":"open_folder","folder":"Téléchargements"}
-  (dossier dans l'Explorateur : Téléchargements, Documents, Bureau, Images, Musique,
-  Vidéos, Accueil, ou chemin complet ; réutilise l'Explorateur déjà ouvert)
 - {"type":"type","text":"...","submit":false}
 - {"type":"hotkey","keys":["ctrl","l"]}
 - {"type":"scroll","dy":-5}
@@ -66,9 +63,9 @@ Règles :
   utilise TOUJOURS l'action window avec son numéro ET son titre exact copiés de la liste
   des fenêtres ("window": N, "title": "..."), jamais un clic sur les boutons de la barre
   de titre (_ □ ×). Les numéros ne changent pas d'une étape à l'autre.
-- Dossier à ouvrir ou Explorateur de fichiers demandé : action open_folder, même si
-  l'Explorateur n'est pas ouvert et quelle que soit la fenêtre au premier plan. Jamais
-  la barre d'adresse ou la recherche du navigateur, ni Win+R, ni le terminal.
+- Explorateur : pour aller dans un dossier, hotkey ctrl+l puis type avec submit true :
+  le chemin, ou shell:downloads (Téléchargements), shell:desktop (Bureau),
+  shell:personal (Documents), shell:my pictures (Images), shell:my music, shell:my video.
 - Avant d'ouvrir une application, regarde la liste des fenêtres : si elle y est déjà,
   mets-la au premier plan (window focus) au lieu d'en ouvrir une autre. N'ouvre jamais
   deux fois la même chose : quand le résultat observé annonce sa nouvelle fenêtre, elle

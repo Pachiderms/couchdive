@@ -74,7 +74,7 @@ def test_etat_lu_par_windows_dans_le_prompt():
     system, text = msgs[0]["content"], msgs[1]["content"][0]["text"]
     assert text.index("État lu par Windows") < text.index("Capture")
     assert "SOURCES DE VÉRITÉ" in system and "« Pause » est affiché PENDANT" in system
-    assert '"type":"open_folder"' in system and '"type":"media"' in system
+    assert "shell:downloads" in system and '"type":"media"' in system
 
 
 def test_cible_differente():
@@ -227,29 +227,6 @@ def test_parents_de_l_agent_sans_l_explorateur():
     assert agent_ancestors([(7, "WindowsTerminal.exe")]) == {7}
 
 
-def test_resolution_des_dossiers():
-    from couchdive.control.folders import resolve_folder
-
-    assert resolve_folder("Téléchargements")[:2] == ("shell:Downloads", "Téléchargements")
-    assert resolve_folder("le dossier des téléchargements")[0] == "shell:Downloads"
-    assert resolve_folder("Documents")[1] == "Documents"
-    assert resolve_folder("explorateur de fichiers")[1] == "Accueil"
-    assert resolve_folder(r"C:\Users\moi\Projets")[1] == "Projets"
-    assert resolve_folder("truc")[2].startswith("dossier inconnu")
-    assert resolve_folder("")[2]
-
-
-def test_verification_dossier_ouvert():
-    from couchdive.control.folders import folder_outcome
-
-    ok, text = folder_outcome("Téléchargements",
-                              [WinInfo(1, "Téléchargements", "explorer.exe")])
-    assert ok and "Téléchargements" in text
-    ok, text = folder_outcome("Téléchargements", [WinInfo(1, "Accueil", "explorer.exe")])
-    assert not ok and "Accueil" in text
-    assert "aucun Explorateur ouvert" in folder_outcome("Bureau", [])[1]
-
-
 def test_reponse_contredite_par_la_liste_des_fenetres():
     from couchdive.agent.loop import claims_absent_window
 
@@ -261,53 +238,18 @@ def test_reponse_contredite_par_la_liste_des_fenetres():
     assert claims_absent_window("C'est fait.", ws) == ""
 
 
-class Folders:
-    def __init__(self, wins_after):
-        self.opened, self.wins_after = [], wins_after
-
-    def open(self, target, prefer=None):
-        self.opened.append(target)
-        return "nouvelle"
-
-
-class _WinsAfter(_Wins):
-    """La liste change après l'ouverture du dossier."""
-
-    def __init__(self, before, after, folders):
-        super().__init__(before)
-        self.after, self.folders = after, folders
-
-    def list(self):
-        return self.after if self.folders.opened else self.ws
-
-
-def test_deja_ouvert_faux_puis_ouverture_du_dossier():
+def test_deja_ouvert_faux_redemande():
     """Cas réel : Firefox au premier plan, aucun Explorateur ; « L'Explorateur est déjà
-    ouvert » est refusé, puis open_folder ouvre Téléchargements sans clavier."""
-    before = number([WinInfo(4, "Vidéo - YouTube", "firefox.exe", active=True)])
-    after = before + [WinInfo(9, "Téléchargements", "explorer.exe")]
-    folders = Folders(after)
+    ouvert » est refusé avec la contradiction."""
+    ws = number([WinInfo(4, "Vidéo - YouTube", "firefox.exe", active=True)])
     model = Model(("déjà", {"type": "say", "text": "L'explorateur de fichiers est déjà ouvert "
                                                    "et au premier plan."}),
-                  ("ouvrir", {"type": "open_folder", "folder": "Téléchargements"}),
-                  ("ok", {"type": "done", "summary": "Téléchargements ouvert."}))
-    a, ex, met = agent(model, windows=_WinsAfter(before, after, folders))
-    a.folders = folders
-    assert a.run_task("va dans les téléchargements") == "Téléchargements ouvert."
-    assert folders.opened == ["shell:Downloads"] and ex.done == []
+                  ("ouvrir", {"type": "hotkey", "keys": ["win", "e"]}),
+                  ("ok", {"type": "done", "summary": "Ouvert."}))
+    a, ex, met = agent(model, windows=_Wins(ws))
+    assert a.run_task("va dans les téléchargements") == "Ouvert."
     assert "aucune fenêtre explorer.exe" in model.texts[1]
-    assert "Explorateur ouvert sur « Téléchargements »" in model.texts[2]
-    assert [r["action"] for r in met.rows] == ["contradiction", "open_folder"]
-
-
-def test_dossier_inconnu_n_ouvre_rien():
-    folders = Folders([])
-    model = Model(("ouvrir", {"type": "open_folder", "folder": "truc"}),
-                  ("ok", {"type": "say", "text": "Quel dossier ?"}))
-    a, _, _ = agent(model, windows=_Wins([]))
-    a.folders = folders
-    a.run_task("ouvre le dossier truc")
-    assert folders.opened == [] and "dossier inconnu" in model.texts[1]
+    assert [r["action"] for r in met.rows][0] == "contradiction"
 
 
 def test_message_de_boucle_avec_le_blocage():

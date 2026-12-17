@@ -237,11 +237,11 @@ lancé du menu Démarrer a pour parent explorer.exe : toutes les fenêtres de
 l'Explorateur étaient retirées de la liste (depuis la PR 22).
 
 Correctifs : seuls les lanceurs et consoles comptent comme parents de l'agent
-(`agent_ancestors`) ; action `open_folder` (dossier connu ou chemin, fenêtre de
-l'Explorateur réutilisée, sinon explorer.exe ; jamais de fichier ni de programme),
-vérifiée dans la liste des fenêtres ; réponse contredite par la liste refusée
-(`contradiction`) ; mise au premier plan plus sûre (AttachThreadInput).
+(`agent_ancestors`) ; réponse contredite par la liste refusée (`contradiction`) ;
+fin « je tourne en rond » avec le dernier blocage ; mise au premier plan plus sûre
+(AttachThreadInput). Une action « ouvrir un dossier » a été essayée puis retirée :
+l'agent ouvrait déjà les dossiers (ctrl+l, shell:downloads) quand il voyait l'Explorateur.
 
 À vérifier sous Windows : l'Explorateur apparaît dans la liste (fichier .json de
-`logs/debug/steps`) ; « va dans les téléchargements », Firefox devant : un seul
-Explorateur, sur Téléchargements, sans frappe.
+`logs/debug/steps`) ; « va dans les téléchargements » avec Firefox devant : l'agent
+utilise l'Explorateur déjà ouvert.
