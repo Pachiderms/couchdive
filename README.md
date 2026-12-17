@@ -189,3 +189,16 @@ tests/                  tests unitaires (pytest)
 - Teste d'abord dans une session Windows dédiée ou Windows Sandbox.
 - L'agent ne saisit jamais de mot de passe ; les gestionnaires de mots de passe sont en liste noire.
 - Les clics sur « Envoyer », « Supprimer », « Payer »… et les actions marquées `risky` demandent une confirmation vocale.
+
+## Licence
+
+Copyright (C) 2026 Pachiderms
+
+CouchDive est un logiciel libre distribué sous licence
+**GNU GPL v3 ou toute version ultérieure** (`GPL-3.0-or-later`) : voir
+[LICENSE](LICENSE). Tu peux l'utiliser, le modifier et le redistribuer, mais
+toute version modifiée que tu distribues doit rester sous GPL, avec son code
+source.
+
+Les modèles (GGUF, mmproj, Whisper…) ne font pas partie du dépôt et restent sous
+leur propre licence : vérifie-la avant de les utiliser ou de les redistribuer.

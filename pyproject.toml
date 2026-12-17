@@ -3,6 +3,8 @@ name = "couchdive"
 version = "0.1.0"
 description = "Agent local de pilotage d'ordinateur à la voix (type Skydive), 100 % local"
 requires-python = ">=3.11"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 dependencies = [
     "openai>=1.40",            # client du serveur llama.cpp (API compatible OpenAI)
     "pydantic>=2.7",
