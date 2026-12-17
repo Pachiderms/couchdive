@@ -328,7 +328,7 @@ def test_defiler_et_agrandir_sont_des_ordres(text):
 def test_prompt_designe_la_fenetre_active():
     from couchdive.agent.prompts import ACT_NOTE, SYSTEM_PROMPT
 
-    assert "win+up" in SYSTEM_PROMPT and "scroll" in SYSTEM_PROMPT.split("« la page »")[1]
+    assert "scroll" in SYSTEM_PROMPT.split("« la page »")[1]
     assert "déjà fait" in ACT_NOTE
     assert "à voix haute" in SYSTEM_PROMPT
 

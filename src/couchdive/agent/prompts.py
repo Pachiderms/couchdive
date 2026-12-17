@@ -50,12 +50,12 @@ Règles :
 {screens_hint}- Mets "risky": true pour toute action qui envoie, publie, supprime, paie ou modifie un réglage.
 - Ne saisis jamais de mot de passe ni de numéro de carte : utilise "say" pour demander à l'utilisateur de le faire.
 - Une seule action par réponse. Vérifie sur la capture suivante que l'action a marché.
-- « cette fenêtre », « la page » désignent la fenêtre au premier plan, même si la
-  capture la montre mal : agrandir -> hotkey win+up, réduire -> win+down,
-  faire défiler -> scroll (dy négatif vers le bas ; sans x et y : sous la souris).
-- say est lu à voix haute : une à trois phrases courtes, pas de liste.
 - Si l'utilisateur pose une question ou te salue sans rien demander de faire, réponds
   une seule fois avec "say" : la tâche s'arrête et il te répondra.
+- « cette fenêtre », « la page » désignent la fenêtre au premier plan, même si la
+  capture la montre mal : agis dessus au lieu de répondre (faire défiler -> scroll,
+  dy négatif vers le bas, sans x et y : sous la souris).
+- say est lu à voix haute : une à trois phrases courtes, pas de liste.
 """
 
 COORD_HINTS = {
