@@ -142,6 +142,31 @@ Contrôle la VRAM avec `uv run python scripts/check_vram.py`
 5. **Double Échap** arrête l'agent à tout moment.
 6. Les latences de chaque étape sont dans `logs/steps.csv`.
 
+## Raccourcis : `tasks.ps1` et `Makefile`
+
+Sous Windows (PowerShell, rien à installer) :
+
+```powershell
+.\tasks.ps1              # liste des tâches
+.\tasks.ps1 sync         # uv sync
+.\tasks.ps1 server       # llama-server dans WSL2 (~/llama.cpp, Qwen3-VL-8B, port 8080)
+.\tasks.ps1 run          # agent sans voix ; run-voice : avec voix et overlay
+.\tasks.ps1 test
+```
+
+Les réglages se changent en paramètres, par exemple
+`.\tasks.ps1 server -Port 8081 -HfModel <dépôt:quant> -LlamaDir ~/llama.cpp`.
+Si PowerShell refuse le script : `powershell -ExecutionPolicy Bypass -File .\tasks.ps1 run`.
+
+Le `Makefile` propose les mêmes cibles (`make server`, `make run`, `make test`…),
+avec des variables surchargeables (`make server PORT=8081 LLAMA_DIR=~/llama.cpp`).
+`make server` se lance dans WSL2 ; les cibles `run*` doivent tourner sous Windows
+(Git Bash ou make pour Windows), pas dans WSL2.
+
+`server` écoute sur `0.0.0.0` : en réseau WSL2 « mirrored », le serveur est alors
+joignable depuis le réseau local. Mets `HOST=127.0.0.1` (ou `-BindHost 127.0.0.1`)
+si `localhost` suffit.
+
 ## Lancement
 
 ```powershell
