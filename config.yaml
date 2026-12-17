@@ -29,6 +29,8 @@ perception:
   uia_time_budget_s: 0.5 # lecture de l'arbre coupée ici ; ce qui est lu est gardé (uia_status)
   list_windows: true # liste des fenêtres ouvertes envoyée au modèle (action window)
   max_windows: 15
+  read_media: true # état lecture/pause lu par Windows (Spotify, YouTube…) : action media
+  media_timeout_s: 0.5
 
 voice:
   enabled: true
@@ -60,6 +62,7 @@ agent:
   settle_pixel_delta: 8 # écart de gris compté comme un changement (0-255)
   auto_double_click: true # « ouvrir » un fichier de l'Explorateur par un clic simple -> double-clic
   toggle_guard: true # même clic juste après un changement (lecture/pause) : redemande une fois
+  done_needs_proof: true # ordre déclaré « déjà fait » sans rien faire : redemande une preuve une fois
   mouse_move_duration_s: 0.12
   zoom: false # 2e passage sur un recadrage (+1 appel) ; n'a pas aidé au calibrage du 17/12
   zoom_crop_px: 768 # largeur du recadrage (pixels de l'écran) ; plus petit = plus agrandi
@@ -115,4 +118,6 @@ metrics:
 
 debug:
   save_clicks: false # true : logs/debug/<date>-click.png avec les points visés
+  save_steps: true # logs/debug/steps : image + texte envoyés au modèle et réponse (tasks.ps1 replay)
+  keep_steps: 200 # étapes gardées (les plus anciennes sont effacées)
   dir: logs/debug

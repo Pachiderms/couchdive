@@ -12,16 +12,22 @@ Points clés :
 from __future__ import annotations
 
 import queue
+import re
 import threading
 import time
+import unicodedata
 import uuid
 
 from dataclasses import dataclass
 
 from couchdive.agent.actions import (
-    Click, DoubleClick, Done, Hotkey, ParseError, Point, Say, Step, WindowAction, parse_step,
+    Click, DoubleClick, Done, Hotkey, MediaAction, ParseError, Point, Say, Step, WindowAction,
+    parse_step,
 )
-from couchdive.agent.intent import acts_on_machine, classify, response_format, wants_to_open
+from couchdive.agent.intent import (
+    acts_on_machine, answer_kind, classify, is_correction, is_noise, response_format,
+    wants_to_open,
+)
 from couchdive.agent.grounding import (
     element_under,
     refine_with_zoom,
@@ -35,12 +41,13 @@ from couchdive.control.safety import Decision
 from couchdive.perception.settle import SettleParams, SettleResult, describe
 
 STOP_WORDS = ("stop", "arrête", "arrete", "annule", "stoppe")
-YES_WORDS = ("oui", "vas-y", "vas y", "ok", "confirme", "d'accord", "yes")
 MAX_PARSE_RETRIES = 2     # réponses illisibles tolérées d'affilée avant d'abandonner
 MAX_REPEATS = 3           # même action renvoyée N fois d'affilée : l'agent tourne en rond
 MAX_DUP_RETRIES = 1       # clic aux mêmes coordonnées pour une autre cible : réessais
 MAX_TOGGLE_RETRIES = 1    # même clic juste après un changement visible : redemandes
 MAX_NOEFFECT_RETRIES = 1  # même clic juste après un clic sans effet : redemandes
+MAX_UNPROVEN_DONE = 1     # ordre déclaré « déjà fait » sans aucune action : redemandes
+MAX_MISMATCH_RETRIES = 2  # point qui tombe sur un autre élément que la cible annoncée
 # Raccourcis qui basculent un état (lecture/pause, son) : les refaire annule l'effet.
 TOGGLE_KEYS = {"space", "k", "m", "media_play_pause", "media_volume_mute"}
 
@@ -52,6 +59,24 @@ def is_toggle_candidate(a) -> bool:
     if isinstance(a, Hotkey):
         return len(a.keys) == 1 and a.keys[0].lower() in TOGGLE_KEYS
     return False
+
+
+def target_mismatch(target: str, hit) -> bool:
+    """La cible annoncée par le modèle et l'élément sous le point n'ont aucun mot en
+    commun (« dossier Téléchargements » / « Envoyer des commentaires »)."""
+    name = getattr(hit, "name", "") if hit is not None else ""
+    if not (target or "").strip() or not name.strip():
+        return False
+
+    def words(t: str) -> set[str]:
+        t = unicodedata.normalize("NFD", t.lower())
+        t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+        return {w for w in re.findall(r"[a-z0-9]+", t) if len(w) >= 4}
+
+    a, b = words(target), words(name)
+    if not a or not b:
+        return False
+    return not any(x.startswith(y[:5]) or y.startswith(x[:5]) for x in a for y in b)
 
 
 @dataclass
@@ -66,7 +91,7 @@ class Agent:
     def __init__(self, cfg: Config, model, capture, uia, executor, safety,
                  overlay, speaker, metrics, user_inputs: queue.Queue,
                  stop_event: threading.Event, speech_started: threading.Event | None,
-                 windows=None):
+                 windows=None, media=None):
         self.cfg = cfg
         self.model, self.capture, self.uia = model, capture, uia
         self.executor, self.safety = executor, safety
@@ -75,6 +100,7 @@ class Agent:
         self.stop_event = stop_event
         self.speech_started = speech_started
         self.windows = windows            # control.windows.WindowManager (ou None)
+        self.media = media                # perception.media.MediaReader (ou None)
         self._task: dict = {}
         # Dernier échange, pour comprendre un « oui » après « Veux-tu que je le fasse ? »
         self._goal = ""
@@ -99,7 +125,8 @@ class Agent:
                 answer = self.user_inputs.get(timeout=0.2)
             except queue.Empty:
                 continue
-            return any(w in answer.lower() for w in YES_WORDS)
+            # Mots entiers ; une réponse qui n'est ni oui ni non vaut refus.
+            return answer_kind(answer) == "oui"
         return False
 
     def _complete(self, messages, response_format: dict | None = None
@@ -144,6 +171,8 @@ class Agent:
         intent_retries = 0
         toggle_retries = 0
         noeffect_retries = 0
+        unproven_done = 0
+        mismatch_retries = 0
         last_unchanged = ""          # dernière action exécutée sans aucun effet visible
         last_exec: tuple[str, bool] | None = None   # (action, écran changé) de la dernière exécution
         previous = ""
@@ -151,15 +180,35 @@ class Agent:
             previous = f"l'utilisateur a dit « {self._last_goal} », tu as répondu « {self._last_reply} »"
         self._goal = goal
 
+        # Mot isolé hors consigne connue (« Allait. ») : transcription ratée probable ;
+        # ni tâche, ni réponse inventée par le modèle.
+        if is_noise(goal):
+            self._goal = self._last_goal      # garde l'échange précédent pour un « oui »
+            return self._finish("Je n'ai pas compris. Peux-tu répéter ?", "incompris",
+                                keep_last=True)
+        asked = self._last_reply.rstrip().endswith("?")
+        if asked and answer_kind(goal) == "non" and not is_correction(goal):
+            return self._finish("D'accord, je ne fais rien.", "say")
+        corrected = False
+        if self._last_goal and self._last_reply and is_correction(goal):
+            # « Non, on ne se trouve pas dans les téléchargements » : la réponse d'avant
+            # était fausse ; on reprend la demande d'avant en le disant au modèle.
+            goal = (f"{self._last_goal}\n(Tu as répondu « {self._last_reply} », mais "
+                    f"l'utilisateur te corrige : « {goal} ». Ta réponse était fausse : vérifie "
+                    "avec l'état lu par Windows et la liste des éléments, puis fais la demande.)")
+            previous = ""
+            corrected = True
+
         # Répondre ou agir ? Pré-filtre sans modèle pour les cas évidents.
         verdict, why = (classify(goal) if self.cfg.agent.intent_prefilter
                         else ("incertain", "pré-filtre désactivé"))
-        if self._last_reply.rstrip().endswith("?") and any(
-                goal.lower().strip(" .!") == w for w in YES_WORDS):
+        if asked and answer_kind(goal) == "oui" and len(goal.split()) <= 4:
             # « oui » à une proposition : on reprend la demande précédente.
             goal = (f"{self._last_goal}\n(Tu as proposé : « {self._last_reply} » ; "
                     f"l'utilisateur a répondu « {goal} » : fais-le.)")
             verdict, why = "agir", "accord à une proposition"
+        if corrected:
+            verdict, why = "agir", "correction de la réponse précédente"
         reply_only = verdict == "repondre"
         act_first = verdict == "agir"       # ordre clair : la 1re étape doit agir
         structured = self.cfg.model.structured_output
@@ -197,6 +246,8 @@ class Agent:
             uia_info = {"uia_n": len(elements),
                         "uia_status": getattr(self.uia, "last_status", "") if self.uia else ""}
             uia_s = t.lap()
+            media = self._read_media()
+            media_s = t.lap()
 
             # 3. Décider
             messages = build_messages(goal, history, snap, elements,
@@ -204,13 +255,15 @@ class Agent:
                                       self.cfg.perception.jpeg_quality,
                                       reply_only=reply_only, previous=previous,
                                       act_only=act_first and i == 0,
-                                      windows=wins)
+                                      windows=wins, foreground=target, media=media)
             fmt = (response_format(reply_only, act_first and i == 0) if structured else None)
             out = self._complete(messages, fmt)
             if out is None:
                 return self._finish("Arrêté.", "stop")
             raw, model_s = out
             t.lap()
+            if self.cfg.debug.save_steps:
+                self._save_exchange(messages, fmt, raw, i)
             try:
                 step: Step = parse_step(raw)
             except ParseError as e:
@@ -231,6 +284,21 @@ class Agent:
             #    (réponse, question ou information pour l'utilisateur, qui répondra
             #    par une nouvelle consigne).
             if isinstance(a, Done):
+                # Ordre déclaré « déjà fait » sans rien avoir fait (constaté le 17/12 :
+                # « on se trouve dans Téléchargements » alors que l'Explorateur était sur
+                # Accueil) : on demande une fois une preuve ou l'action.
+                if (self.cfg.agent.done_needs_proof and act_first and i == 0
+                        and unproven_done < MAX_UNPROVEN_DONE):
+                    unproven_done += 1
+                    history.append(
+                        f"{i}: non accepté : tu dis « {(a.summary or 'c est fait')[:80]} » sans "
+                        "avoir rien fait. Ce n'est accepté que si l'état lu par Windows ou un "
+                        "élément de la liste le prouve : cite cette preuve dans summary. Sinon, "
+                        "fais l'action demandée.")
+                    self.metrics.log(task_id=task_id, step=i, capture_s=capture_s,
+                                     uia_s=uia_s, model_s=round(model_s, 3),
+                                     action="done_sans_preuve", ok=False, media_s=media_s)
+                    continue
                 return self._finish(a.summary or "C'est fait.", "done")
             if isinstance(a, Say):
                 return self._finish(a.text, "say")
@@ -323,6 +391,31 @@ class Agent:
                                      error=choice.error[:200])
                     continue
 
+            # Action média : session choisie dans l'état lu par Windows. Déjà dans l'état
+            # demandé (pause sur une musique en pause) : rien à faire, et on le dit.
+            msel = None
+            if isinstance(a, MediaAction):
+                from couchdive.perception.media import already_done, choose_session
+
+                if self.media is None:
+                    history.append(f"{i}: action media indisponible : utilise le bouton du "
+                                   "lecteur ou la touche.")
+                    continue
+                msel = choose_session(media or [], a.app, a.op)
+                if msel is None:
+                    history.append(f"{i}: action media impossible : aucun lecteur signalé "
+                                   "à Windows. Cherche le lecteur à l'écran.")
+                    self.metrics.log(task_id=task_id, step=i, capture_s=capture_s,
+                                     uia_s=uia_s, model_s=round(model_s, 3), action="media",
+                                     ok=False, observed="introuvable", media_s=media_s)
+                    continue
+                already = already_done(a.op, msel)
+                if already:
+                    self.metrics.log(task_id=task_id, step=i, capture_s=capture_s,
+                                     uia_s=uia_s, model_s=round(model_s, 3), action="media",
+                                     ok=True, observed="deja", media_s=media_s)
+                    return self._finish(already[0].upper() + already[1:] + ".", "done")
+
             # 5. Cible précise (zoom, aimantation UIA) puis garde-fous : le garde-fou
             #    voit l'élément réellement visé, même pour un clic par coordonnées.
             try:
@@ -348,6 +441,28 @@ class Agent:
 
             extra = {"window": choice} if choice is not None else {}
             decision, reason = self.safety.check(step, elements, hit=tgt.hit, **extra)
+            # Clic à confirmer qui tombe sur un autre élément que la cible annoncée
+            # (constaté : « Envoyer des commentaires » au lieu de Téléchargements) : on ne
+            # dérange pas l'utilisateur pour une erreur de visée, on corrige le modèle.
+            # Rien n'est exécuté : le garde-fou n'est pas affaibli.
+            if (decision == Decision.CONFIRM and isinstance(a, Click)
+                    and target_mismatch(getattr(a, "target", ""), tgt.hit)
+                    and mismatch_retries < MAX_MISMATCH_RETRIES):
+                mismatch_retries += 1
+                repeats -= 1
+                history.append(
+                    f"{i}: non exécuté : tu vises « {a.target[:50]} » mais le point tombe sur "
+                    f"« {tgt.hit.name[:50]} ». Prends l'element_id de la cible dans la liste, "
+                    "un raccourci clavier, ou vise son centre.")
+                self.metrics.log(task_id=task_id, step=i, capture_s=capture_s, uia_s=uia_s,
+                                 model_s=round(model_s, 3), action="cible_differente",
+                                 ok=False, hit=tgt.hit.name[:60], media_s=media_s,
+                                 **uia_info)
+                continue
+            if (decision == Decision.CONFIRM and isinstance(a, Click)
+                    and target_mismatch(getattr(a, "target", ""), tgt.hit)):
+                reason = f"{reason} (je vise : « {a.target[:50]} »)"
+
             if decision == Decision.BLOCK:
                 history.append(f"{i}: action bloquée ({reason}).")
                 self.speaker.say(f"Action bloquée : {reason}.")
@@ -370,12 +485,15 @@ class Agent:
             if self.stop_event.is_set():
                 return self._finish("Arrêté.", "stop")
             ok, error = True, ""
+            media_after = None
             t.lap()   # ne pas compter le temps de confirmation dans exec_s
             ref = self._reference(snap)          # écran juste avant d'agir
             focused = self._focus_target_for_keys(a, target)
             try:
                 if choice is not None:
                     self.windows.apply(a.op, choice.win)
+                elif msel is not None:
+                    media_after = self.media.apply(a.op, msel)
                 else:
                     self.executor.execute(a, snap, elements, pos=pos)
             except Exception as e:
@@ -413,6 +531,15 @@ class Agent:
                 ok = ok and done_ok
                 if not done_ok:
                     error = text
+            if msel is not None and ok:
+                from couchdive.perception.media import check_outcome as media_outcome
+
+                done_ok, text = media_outcome(a.op, msel, media_after)
+                observed = f"{text} ; {observed}"
+                ok = ok and done_ok
+                if not done_ok:
+                    error = text
+                    history.append(f"{i}: action media sans l'effet attendu : {text}")
             if promoted:
                 observed = "clic simple changé en double-clic (ouvrir) ; " + observed
             if focused:
@@ -440,7 +567,8 @@ class Agent:
                                            + exec_s + settle_s, 3),
                              action=a.type, decision=decision.value, ok=ok,
                              screens=len(snap.frames), zoom_s=tgt.zoom_s,
-                             target_source=tgt.source, win_s=win_s, observed=res.code,
+                             target_source=tgt.source,
+                             win_s=win_s, observed=res.code, media_s=media_s,
                              hit=(getattr(tgt.hit, "name", "") or "")[:60] if tgt.hit else "",
                              **uia_info,
                              changed_frac=res.changed_frac, settled=res.settled,
@@ -456,6 +584,25 @@ class Agent:
             return self.windows.list()
         except Exception:
             return []
+
+    def _read_media(self) -> list | None:
+        """Sessions média lues par Windows ; None si la lecture est désactivée."""
+        if self.media is None:
+            return None
+        try:
+            return self.media.sessions()
+        except Exception:
+            return None
+
+    def _save_exchange(self, messages, fmt, raw: str, step: int) -> None:
+        try:
+            from couchdive.utils.replay import save_exchange
+
+            save_exchange(self.cfg.debug.dir, self._task.get("task_id", "x"), step,
+                          messages, fmt, raw, goal=self._goal,
+                          keep=self.cfg.debug.keep_steps)
+        except Exception as e:          # le débogage ne doit jamais casser l'agent
+            print(f"[debug] échange non enregistré : {e}", flush=True)
 
     def _own_foreground(self) -> bool:
         check = getattr(self.windows, "foreground_is_own", None)
@@ -614,8 +761,9 @@ class Agent:
             return text[:400]
         return "Je n'ai pas compris la réponse du modèle. Peux-tu reformuler ?"
 
-    def _finish(self, message: str, outcome: str = "") -> str:
-        self._last_goal, self._last_reply = self._goal, message
+    def _finish(self, message: str, outcome: str = "", keep_last: bool = False) -> str:
+        if not keep_last:
+            self._last_goal, self._last_reply = self._goal, message
         task = self._task
         log_task = getattr(self.metrics, "log_task", None)
         if task and log_task is not None:

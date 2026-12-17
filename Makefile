@@ -17,7 +17,7 @@ CTX       ?= 8192
 SERVER_FLAGS ?= -ngl 99 -c $(CTX) -fa on --cache-type-k q8_0 --cache-type-v q8_0
 
 .DEFAULT_GOAL := help
-.PHONY: help sync test run run-voice run-no-overlay mic monitors calibrate eval-intent stats server vram clean
+.PHONY: help sync test run run-voice run-no-overlay mic monitors calibrate eval-intent stats replay server vram clean
 
 help: ## Affiche cette aide
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-15s %s\n", $$1, $$2}'
@@ -48,6 +48,9 @@ calibrate: ## Précision des clics sur une mire (SCREEN=1 vrai écran, ZOOM=1, M
 
 eval-intent: ## Répondre ou agir : jeu de 40 phrases (MODEL=1 : interroge aussi le serveur)
 	$(UV) run python -m couchdive.eval_intent --config $(CONFIG) $(if $(MODEL),--model)
+
+replay: ## Rejoue une étape enregistrée (FILE=… ; défaut : la dernière ; N=3)
+	$(UV) run python -m couchdive.utils.replay --config $(CONFIG) --show --n $(or $(N),1) $(FILE)
 
 stats: ## Taux de réussite et latences (logs/tasks.csv, logs/steps.csv)
 	$(UV) run python -m couchdive.utils.stats --config $(CONFIG) $(if $(SINCE),--since "$(SINCE)")
