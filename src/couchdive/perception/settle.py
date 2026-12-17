@@ -63,6 +63,12 @@ class SettleResult:
         return self.changed_frac > 0 or self.animation_stopped or self.moving_frac > 0
 
     @property
+    def substantial(self) -> bool:
+        """Changement net (au moins 2 % de l'écran, ou animation arrêtée) : pas un
+        simple survol ni une vidéo qui continue."""
+        return self.changed_frac >= 0.02 or self.animation_stopped
+
+    @property
     def code(self) -> str:
         """Résumé court pour logs/steps.csv."""
         if self.stopped:

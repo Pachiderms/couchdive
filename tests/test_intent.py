@@ -129,7 +129,7 @@ class Cap:
     def grab(self):
         return Snapshot([Frame(Image.new("RGB", (64, 36)), 2560, 1440, 0.0)])
 
-    def reference(self, before):
+    def reference(self, before, size=96):
         return 0
 
     def settle(self, before, ref, params, stop_event=None):

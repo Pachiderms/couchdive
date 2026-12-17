@@ -181,6 +181,8 @@ class Agent:
             snap = self.capture.grab()
             capture_s = t.lap()
             elements = self.uia.snapshot() if self.uia else []
+            uia_info = {"uia_n": len(elements),
+                        "uia_status": getattr(self.uia, "last_status", "") if self.uia else ""}
             uia_s = t.lap()
             wins = self._list_windows()
             win_s = t.lap()
@@ -292,7 +294,8 @@ class Agent:
                     history.append(f"{i}: action window impossible : {choice.error} ({listed}).")
                     self.metrics.log(task_id=task_id, step=i, capture_s=capture_s,
                                      uia_s=uia_s, model_s=round(model_s, 3),
-                                     action="window", ok=False, observed="introuvable")
+                                     action="window", ok=False, observed="introuvable",
+                                     error=choice.error[:200])
                     continue
 
             # 5. Cible précise (zoom, aimantation UIA) puis garde-fous : le garde-fou
@@ -303,7 +306,7 @@ class Agent:
                 history.append(f"{i}: cible invalide ({e}).")
                 self.metrics.log(task_id=task_id, step=i, capture_s=capture_s, uia_s=uia_s,
                                  model_s=round(model_s, 3), action=a.type, ok=False,
-                                 observed="sans_cible", error=str(e)[:200])
+                                 observed="sans_cible", error=str(e)[:200], **uia_info)
                 continue
             if tgt is None:
                 return self._finish("Arrêté.", "stop")
@@ -367,6 +370,7 @@ class Agent:
                 m = snap.frames[res.region_frame].monitor
                 label = m.label().lower() if m is not None else ""
             observed = describe(res, label)
+            changes = ""
             if self.windows is not None:
                 # Fenêtres apparues ou fermées : le signe le plus sûr qu'un fichier
                 # s'est ouvert ou qu'une fenêtre s'est fermée.
@@ -396,7 +400,10 @@ class Agent:
                     history.append(f"{i}: action window sans l'effet attendu : {observed}")
             if last_exec is None or last_exec[0] != key:
                 toggle_retries = 0           # nouvelle action : la redemande est rechargée
-            last_exec = (key, res.changed) if ok else None
+            # Bascule possible seulement après un vrai changement : un simple survol
+            # (« petit ») ou une vidéo qui tourne (« bouge ») ne bloque pas un nouvel essai
+            # du même clic, souvent nécessaire quand le premier est tombé à côté.
+            last_exec = (key, res.substantial or bool(changes)) if ok else None
             self.metrics.log(task_id=task_id, step=i, capture_s=capture_s, uia_s=uia_s,
                              model_s=round(model_s, 3), exec_s=exec_s, settle_s=settle_s,
                              total_s=round(capture_s + uia_s + win_s + model_s + tgt.zoom_s
@@ -404,6 +411,8 @@ class Agent:
                              action=a.type, decision=decision.value, ok=ok,
                              screens=len(snap.frames), zoom_s=tgt.zoom_s,
                              target_source=tgt.source, win_s=win_s, observed=res.code,
+                             hit=(getattr(tgt.hit, "name", "") or "")[:60] if tgt.hit else "",
+                             **uia_info,
                              changed_frac=res.changed_frac, settled=res.settled,
                              error=error)
 
@@ -437,11 +446,12 @@ class Agent:
         ag = self.cfg.agent
         return SettleParams(min_s=ag.settle_min_s, max_s=ag.settle_timeout_s,
                             change_wait_s=ag.settle_change_wait_s, poll_s=ag.settle_poll_s,
-                            stable_polls=ag.settle_stable_polls)
+                            stable_polls=ag.settle_stable_polls, size=ag.settle_thumb_px,
+                            pixel_delta=ag.settle_pixel_delta)
 
     def _reference(self, snap):
         try:
-            return self.capture.reference(snap)
+            return self.capture.reference(snap, self._settle_params().size)
         except Exception as e:
             print(f"[stabilité] miniature de référence impossible : {e}", flush=True)
             return None

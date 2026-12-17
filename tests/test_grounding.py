@@ -165,7 +165,7 @@ def test_boucle_resout_la_cible_et_confirme():
         def grab(self):
             return Snapshot([_frame()])
 
-        def reference(self, before):
+        def reference(self, before, size=96):
             return 0
 
         def settle(self, before, ref, params, stop_event=None):
@@ -366,7 +366,7 @@ def test_boucle_redemande_un_clic_duplique():
         def grab(self):
             return Snapshot([_frame()])
 
-        def reference(self, before):
+        def reference(self, before, size=96):
             return 0
 
         def settle(self, before, ref, params, stop_event=None):

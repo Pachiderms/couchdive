@@ -124,3 +124,34 @@ ouvert, refermé puis rouvert, et 3 mauvaises fenêtres ont été fermées avant
 À vérifier sous Windows : scénarios 3, 4, 5 et 7 du banc ; `observed` ne doit
 plus valoir `anim_arretee` hors vidéo ; le cercle et le statut restent visibles à
 l'écran mais absents de `logs/debug` (avec `debug.save_clicks: true`).
+
+## Précision : deuxième essai réel (17/12)
+
+Chiffres : clics 98 (88 sans erreur), fenêtres 27 (6 sans erreur, 21
+« introuvable »), 11 « element_id absent (la liste des éléments est vide) »,
+36 clics sans changement visible, 22 `toggle_guard`. Le journal mélangeait des
+lignes d'avant la PR 22 (mêmes colonnes) : les nouvelles colonnes l'archivent.
+
+- **Liste UIA vide** (mesuré, cause trouvée dans le code) : `descendants()`
+  lisait tout l'arbre avant que le budget de 0,25 s soit vérifié ; sur une
+  grosse fenêtre, le budget était dépassé dès le premier élément et la liste
+  revenait vide. Sans liste : pas d'element_id fiable, pas d'aimantation, donc
+  des clics à côté. Corrigé : parcours niveau par niveau, résultats partiels
+  gardés, budget 0,5 s (`perception.uia_time_budget_s`), consigne « x et y,
+  sans element_id » quand la liste est vide.
+- **Fenêtre « introuvable »** (cause non journalisée jusqu'ici) : la raison va
+  maintenant dans la colonne `error`. Numéro faux mais titre sans ambiguïté :
+  le titre l'emporte (fermer demande alors confirmation).
+- **Clics « inchange »** (hypothèse : en partie des clics à côté, en partie des
+  changements trop petits pour des miniatures de 96 px) : miniatures de 160 px,
+  seuil 8 (`settle_thumb_px`, `settle_pixel_delta`). La colonne `hit` dit si le
+  clic est tombé sur un élément UIA.
+- **toggle_guard** : ne se déclenche plus qu'après un changement net (≥ 2 % de
+  l'écran, animation arrêtée ou fenêtre apparue/fermée) ; un survol ou une vidéo
+  qui tourne ne bloque plus un second essai du même clic.
+- **Aimantation** : rayon 20 px au lieu de 12 (`agent.snap_radius_px`).
+
+Pour trancher sur la précision : `debug.save_clicks: true` (images annotées
+dans `logs/debug`), quelques tâches, `tasks.ps1 stats` (ligne « Clics tombés
+sur un élément UIA »), puis `tasks.ps1 calibrate -Screen -Models "..."` pour
+comparer Qwen3-VL-8B à GUI-Owl-1.5-8B sur les mêmes cibles.
