@@ -14,15 +14,32 @@ import threading
 import time
 import uuid
 
-from couchdive.agent.actions import Done, ParseError, Point, Say, Step, parse_step
+from dataclasses import dataclass
+
+from couchdive.agent.actions import Click, Done, ParseError, Point, Say, Step, parse_step
+from couchdive.agent.grounding import (
+    element_under,
+    refine_with_zoom,
+    screen_to_image,
+    snap_to_element,
+)
 from couchdive.agent.prompts import build_messages
 from couchdive.config import Config
+from couchdive.control.coords import model_to_screen
 from couchdive.control.safety import Decision
 
 STOP_WORDS = ("stop", "arrête", "arrete", "annule", "stoppe")
 YES_WORDS = ("oui", "vas-y", "vas y", "ok", "confirme", "d'accord", "yes")
 MAX_PARSE_RETRIES = 2     # réponses illisibles tolérées d'affilée avant d'abandonner
 MAX_REPEATS = 3           # même action renvoyée N fois d'affilée : l'agent tourne en rond
+
+
+@dataclass
+class Target:
+    pos: tuple[int, int] | None          # pixels physiques du bureau virtuel
+    hit: object | None                   # élément UIA sous la cible (garde-fous)
+    zoom_s: float = 0.0
+    source: str = ""                     # uia, modele, zoom, modele+uia, zoom+uia
 
 
 class Agent:
@@ -154,8 +171,16 @@ class Agent:
             if self.stop_event.is_set():
                 return self._finish("Arrêté.")
 
-            # 5. Garde-fous
-            decision, reason = self.safety.check(step, elements)
+            # 5. Cible précise (zoom, aimantation UIA) puis garde-fous : le garde-fou
+            #    voit l'élément réellement visé, même pour un clic par coordonnées.
+            try:
+                tgt = self._resolve_target(a, step, snap, elements)
+            except ValueError as e:      # écran absent des captures
+                history.append(f"{i}: cible invalide ({e}).")
+                continue
+            if tgt is None:
+                return self._finish("Arrêté.")
+            decision, reason = self.safety.check(step, elements, hit=tgt.hit)
             if decision == Decision.BLOCK:
                 history.append(f"{i}: action bloquée ({reason}).")
                 self.speaker.say(f"Action bloquée : {reason}.")
@@ -168,11 +193,7 @@ class Agent:
                 continue
 
             # 6. Montrer puis agir
-            try:
-                pos = self.executor.target(a, snap, elements)
-            except ValueError as e:      # écran absent des captures
-                history.append(f"{i}: cible invalide ({e}).")
-                continue
+            pos = tgt.pos
             if pos:
                 label = a.label if isinstance(a, Point) else a.type
                 self.overlay.show_target.emit(pos[0], pos[1], label)
@@ -181,7 +202,7 @@ class Agent:
             ok = True
             t.lap()   # ne pas compter le temps de confirmation dans exec_s
             try:
-                self.executor.execute(a, snap, elements)
+                self.executor.execute(a, snap, elements, pos=pos)
             except Exception as e:
                 ok = False
                 history.append(f"{i}: échec de l'action ({e}).")
@@ -196,11 +217,79 @@ class Agent:
                 history.append(f"{i}: {step.thought[:80]} -> {a.model_dump_json(exclude_none=True)}")
             self.metrics.log(task_id=task_id, step=i, capture_s=capture_s, uia_s=uia_s,
                              model_s=round(model_s, 3), exec_s=exec_s, settle_s=settle_s,
-                             total_s=round(capture_s + uia_s + model_s + exec_s + settle_s, 3),
+                             total_s=round(capture_s + uia_s + model_s + tgt.zoom_s + exec_s + settle_s, 3),
                              action=a.type, decision=decision.value, ok=ok,
-                             screens=len(snap.frames))
+                             screens=len(snap.frames), zoom_s=tgt.zoom_s,
+                             target_source=tgt.source)
 
         return self._finish("J'ai atteint le nombre maximum d'étapes sans finir.")
+
+    # --- précision des clics -----------------------------------------------------
+    def _resolve_target(self, a, step: Step, snap, elements) -> "Target | None":
+        """Point visé (bureau virtuel) après zoom et aimantation UIA.
+
+        Renvoie None si l'arrêt a été demandé pendant le zoom.
+        """
+        ag = self.cfg.agent
+        eid = getattr(a, "element_id", None)
+        if eid is not None and 0 <= eid < len(elements):
+            e = elements[eid]
+            return Target((e.cx, e.cy), e, source="uia")
+        x, y = getattr(a, "x", None), getattr(a, "y", None)
+        if x is None or y is None:
+            return Target(None, None, source="")
+        frame = snap.frame_for(getattr(a, "screen", None))
+        mode = self.cfg.model.coord_mode
+        model_local = model_to_screen(x, y, mode, frame.img_w, frame.img_h,
+                                      frame.screen_w, frame.screen_h)
+        local, source, zoom_s, box = model_local, "modele", 0.0, None
+        if ag.zoom and isinstance(a, (Click, Point)):
+            desc = (getattr(a, "target", "") or getattr(a, "label", "")
+                    or step.thought or "la cible de l'action")
+            stopped = {"v": False}
+
+            def complete(msgs):
+                out = self._complete(msgs)
+                if out is None:
+                    stopped["v"] = True
+                return out
+
+            z = refine_with_zoom(complete, frame, model_local, desc[:160], mode,
+                                 ag.zoom_crop_px, self.cfg.perception.align,
+                                 self.cfg.perception.jpeg_quality)
+            if stopped["v"]:
+                return None
+            zoom_s, box = round(z.seconds, 3), z.box
+            if z.moved:
+                local, source = z.local, "zoom"
+        desk = (frame.left + local[0], frame.top + local[1])
+        hit = element_under(desk[0], desk[1], elements)
+        if ag.snap_to_uia and isinstance(a, Click):
+            e = snap_to_element(desk[0], desk[1], elements, ag.snap_radius_px)
+            if e is not None:
+                desk, hit, source = (e.cx, e.cy), e, source + "+uia"
+        if self.cfg.debug.save_clicks:
+            self._save_debug(frame, model_local, local, desk, box, a.type)
+        return Target(desk, hit, zoom_s, source)
+
+    def _save_debug(self, frame, model_local, zoom_local, desk, box, kind) -> None:
+        try:
+            from couchdive.utils.debug import annotate, save_image
+
+            def img_xy(lx, ly):
+                return screen_to_image(lx, ly, frame)
+
+            marks = [(*img_xy(*model_local), "modele")]
+            if zoom_local != model_local:
+                marks.append((*img_xy(*zoom_local), "zoom"))
+            marks.append((*img_xy(desk[0] - frame.left, desk[1] - frame.top), "clic"))
+            boxes = []
+            if box is not None:
+                l, t, w, h = box
+                boxes.append((*img_xy(l, t), *img_xy(l + w, t + h)))
+            save_image(annotate(frame.image, marks, boxes), self.cfg.debug.dir, kind)
+        except Exception as e:          # le débogage ne doit jamais casser l'agent
+            print(f"[debug] image non enregistrée : {e}", flush=True)
 
     @staticmethod
     def _unparsed_reply(raw: str) -> str:

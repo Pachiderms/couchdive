@@ -40,12 +40,12 @@ class FakeExecutor:
     def target(self, action, frame, elements):
         return None
 
-    def execute(self, action, frame, elements):
+    def execute(self, action, frame, elements, pos=None):
         self.done.append(action.type)
 
 
 class AllowAll:
-    def check(self, step, elements):
+    def check(self, step, elements, hit=None):
         return Decision.ALLOW, ""
 
 

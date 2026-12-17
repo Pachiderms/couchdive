@@ -7,6 +7,7 @@
   .\tasks.ps1 server            # lance llama-server dans WSL2
   .\tasks.ps1 run               # agent sans voix
   .\tasks.ps1 monitors          # liste les écrans
+  .\tasks.ps1 calibrate         # précision des clics (mire) ; -Screen : vrai écran
   .\tasks.ps1 server -Port 8081 -HfModel ggml-org/UI-TARS-1.5-7B-GGUF:Q4_K_M
 
   Si PowerShell refuse le script :
@@ -15,7 +16,7 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet("help", "sync", "test", "run", "run-voice", "run-no-overlay",
-                 "mic", "monitors", "server", "vram", "clean")]
+                 "mic", "monitors", "calibrate", "server", "vram", "clean")]
     [string]$Task = "help",
     [string]$Config = "config.yaml",
     [string]$LlamaDir = "~/llama.cpp",          # chemin dans WSL2
@@ -24,7 +25,9 @@ param(
     [int]$Port = 8080,
     [int]$Ctx = 8192,
     [string]$ServerFlags = "",                  # vide = réglages du budget VRAM
-    [string]$Device = ""                        # tâche mic : numéro ou nom du micro
+    [string]$Device = "",                       # tâche mic : numéro ou nom du micro
+    [switch]$Screen,                            # tâche calibrate : vrai écran au lieu de la mire
+    [string]$Size = ""                          # tâche calibrate : taille de la mire, ex. 1920x1080
 )
 
 $ErrorActionPreference = "Stop"
@@ -50,6 +53,7 @@ switch ($Task) {
         Write-Host "  run-no-overlay  Lance l'agent sans voix ni overlay Qt"
         Write-Host "  mic             Teste le micro (liste, enregistre 5 s, niveau) ; -Device n°"
         Write-Host "  monitors        Liste les écrans (numéros, tailles, positions, échelles)"
+        Write-Host "  calibrate       Mesure la précision des clics (mire) ; -Screen : vrai écran"
         Write-Host "  server          Lance llama-server dans WSL2 (port $Port)"
         Write-Host "  vram            Affiche l'occupation de la VRAM"
         Write-Host "  clean           Supprime .venv, caches et journaux"
@@ -65,6 +69,12 @@ switch ($Task) {
         Invoke-Checked "uv" $micArgs
     }
     "monitors"       { Invoke-Checked "uv" @("run", "python", "-m", "couchdive.perception.monitors") }
+    "calibrate" {
+        $calArgs = @("run", "python", "-m", "couchdive.calibrate", "--config", $Config)
+        if ($Screen) { $calArgs += "--screen" }
+        if ($Size) { $calArgs += @("--size", $Size) }
+        Invoke-Checked "uv" $calArgs
+    }
     "server" {
         $cmd = "cd $LlamaDir && ./build/bin/llama-server -hf $HfModel --host $BindHost --port $Port $ServerFlags"
         Write-Host "wsl : $cmd"

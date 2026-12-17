@@ -45,6 +45,8 @@ src/couchdive/
   agent/loop.py         boucle principale (percevoir → décider → garde-fous → agir)
   agent/actions.py      schéma JSON des actions + parse_step()
   agent/prompts.py      prompt système et messages multimodaux
+  agent/grounding.py    précision des clics : zoom, aimantation UIA, lecture d'un point
+  calibrate.py          mesure de la précision (tasks.ps1 calibrate)
   perception/screen.py  capture dxcam par écran (Snapshot), redimensionnement, stabilité
   perception/monitors.py écrans, disposition du bureau virtuel, choix (tasks.ps1 monitors)
   perception/uia.py     éléments cliquables de la fenêtre active (pywinauto)
@@ -60,8 +62,10 @@ src/couchdive/
   ui/overlay.py         calques transparents PyQt6, un par écran
   ui/null_bridge.py     remplaçant sans Qt (--no-overlay)
   utils/metrics.py      journal CSV des latences (logs/steps.csv)
+  utils/debug.py        images de débogage annotées (debug.save_clicks)
 config.yaml             réglages (modèle, perception, voix, sécurité…)
 docs/VRAM_BUDGET.md     budget VRAM détaillé et leviers
+docs/PRECISION.md       chaîne des coordonnées, calibrage, modèles de grounding
 scripts/                start_llama_server.ps1, check_vram.py
 tests/                  tests pytest (sans matériel)
 ```
@@ -82,6 +86,7 @@ uv run couchdive --no-voice         # commandes tapées (débogage)
 uv run couchdive --no-overlay       # sans Qt
 python scripts/check_vram.py [--watch]
 .\tasks.ps1 monitors               # numéros, tailles et positions des écrans
+.\tasks.ps1 calibrate              # précision des clics (mire ; -Screen : vrai écran)
 ```
 
 ## Testé ou non testé : toujours le dire
@@ -124,7 +129,13 @@ pouvoir se mesurer :
   jour, mais il ne voit pas les imports faits dans les constructeurs Windows.
 - **`coord_mode`** (`config.yaml`) dépend de la famille du modèle :
   `norm1000` pour Qwen3-VL / GUI-Owl, `pixel` pour Qwen2.5-VL / UI-TARS-1.5.
-  Un mauvais réglage fait tomber tous les clics à côté.
+  Un mauvais réglage fait tomber tous les clics à côté. `perception.align` suit
+  la même famille (32 Qwen3-VL, 28 Qwen2.5-VL) : l'image envoyée a déjà une
+  taille que llama-server ne retouche pas. Mesure avec `tasks.ps1 calibrate`
+  (`docs/PRECISION.md`) avant et après tout changement de modèle ou de chaîne.
+- **Clics par coordonnées** : la cible passe par `Agent._resolve_target` (zoom,
+  aimantation UIA) **avant** les garde-fous, qui reçoivent l'élément sous le
+  point (`hit`) : ne contourne pas cette étape.
 - **DPI** : `main.set_dpi_awareness()` doit rester appelé avant toute capture
   ou tout clic, sinon les clics sont décalés sur les écrans à 125 % ou 150 %.
 - **mmproj** : llama-server a besoin du GGUF **et** de son projecteur

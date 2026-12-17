@@ -7,7 +7,8 @@ import time
 from pathlib import Path
 
 FIELDS = ["ts", "task_id", "step", "capture_s", "uia_s", "model_s", "exec_s",
-          "settle_s", "total_s", "action", "decision", "ok", "screens"]
+          "settle_s", "total_s", "action", "decision", "ok", "screens", "zoom_s",
+          "target_source"]
 
 
 class Metrics:

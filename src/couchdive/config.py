@@ -24,6 +24,9 @@ class PerceptionCfg(BaseModel):
     max_width: int = 1280          # largeur de la capture quand un seul écran est envoyé
     multi_max_width: int = 1024    # largeur de chaque capture quand plusieurs sont envoyées
     max_screens: int = 3           # plafond d'images par étape (budget VRAM)
+    # Côtés de l'image arrondis à ce multiple : 32 pour Qwen3-VL / GUI-Owl-1.5 / Holo2,
+    # 28 pour Qwen2.5-VL / UI-TARS-1.5 (1 = pas d'arrondi).
+    align: int = 32
     jpeg_quality: int = 85
     use_uia: bool = True
     uia_max_elements: int = 80
@@ -58,6 +61,10 @@ class AgentCfg(BaseModel):
     history_steps: int = 6
     settle_timeout_s: float = 1.5
     mouse_move_duration_s: float = 0.12
+    zoom: bool = True              # second passage sur un recadrage pour les clics par coordonnées
+    zoom_crop_px: int = 768        # largeur du recadrage, en pixels physiques de l'écran
+    snap_to_uia: bool = True       # clic au centre du bouton UIA sous le point du modèle
+    snap_radius_px: int = 12       # tolérance autour des boutons (pixels physiques)
 
 
 class SafetyCfg(BaseModel):
@@ -72,6 +79,11 @@ class OverlayCfg(BaseModel):
     enabled: bool = True
 
 
+class DebugCfg(BaseModel):
+    save_clicks: bool = False      # enregistre la capture + la cible de chaque clic
+    dir: str = "logs/debug"
+
+
 class MetricsCfg(BaseModel):
     csv_path: str = "logs/steps.csv"
 
@@ -84,6 +96,7 @@ class Config(BaseModel):
     safety: SafetyCfg = SafetyCfg()
     overlay: OverlayCfg = OverlayCfg()
     metrics: MetricsCfg = MetricsCfg()
+    debug: DebugCfg = DebugCfg()
 
 
 def load_config(path: str | Path = "config.yaml") -> Config:

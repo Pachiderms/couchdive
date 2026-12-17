@@ -14,7 +14,8 @@ Réponds UNIQUEMENT par un objet JSON, sans texte autour :
 {"thought": "<raisonnement court>", "risky": <true|false>, "action": {...}}
 
 Actions possibles :
-- {"type":"click","element_id":N}  ou  {"type":"click","x":X,"y":Y}  (+ "button":"right", "double":true)
+- {"type":"click","element_id":N}  ou  {"type":"click","x":X,"y":Y,"target":"bouton Enregistrer"}
+  (+ "button":"right", "double":true ; "target" décrit en quelques mots ce que tu vises)
 - {"type":"type","text":"...","submit":false}
 - {"type":"hotkey","keys":["ctrl","l"]}
 - {"type":"scroll","dy":-5}
@@ -25,6 +26,7 @@ Actions possibles :
 
 Règles :
 - Préfère element_id quand l'élément est dans la liste : c'est plus précis.
+- Avec x et y, vise le CENTRE de l'élément.
 - Coordonnées : {coord_hint}
 {screens_hint}- Mets "risky": true pour toute action qui envoie, publie, supprime, paie ou modifie un réglage.
 - Ne saisis jamais de mot de passe ni de numéro de carte : utilise "say" pour demander à l'utilisateur de le faire.

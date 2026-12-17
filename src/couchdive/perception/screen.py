@@ -22,6 +22,7 @@ class Frame:
     screen_h: int
     timestamp: float
     monitor: Monitor | None = None   # écran capturé (None : écran unique, origine 0,0)
+    full: Image.Image | None = None  # capture en pleine résolution (passage « zoom »)
 
     @property
     def img_w(self) -> int:
@@ -86,11 +87,32 @@ def screen_change(before: list[np.ndarray], after: list[np.ndarray]) -> float:
     return max((float(np.abs(a - b).mean()) for a, b in zip(before, after)), default=0.0)
 
 
-def resize_to_width(img: Image.Image, max_width: int) -> Image.Image:
-    if img.width <= max_width:
+def model_size(width: int, height: int, max_width: int, align: int = 1) -> tuple[int, int]:
+    """Taille de l'image envoyée au modèle : largeur ≤ max_width, rapport d'aspect
+    gardé, puis chaque côté arrondi au multiple de `align` le plus proche.
+
+    Les modèles Qwen-VL découpent l'image en carrés (32 px pour Qwen3-VL / GUI-Owl /
+    Holo2, 28 px pour Qwen2.5-VL / UI-TARS-1.5). Si l'image ne tombe pas juste,
+    llama-server la redimensionne lui-même : en mode `pixel`, le modèle répond alors
+    dans un repère que le client ne connaît pas. En envoyant déjà une taille alignée,
+    le repère du modèle est exactement celui de l'image envoyée.
+    """
+    if width > max_width:
+        height = round(height * max_width / width)
+        width = max_width
+    if align > 1:
+        width = max(align, round(width / align) * align)
+        if width > max_width:                   # ne dépasse jamais max_width
+            width = max(align, (max_width // align) * align)
+        height = max(align, round(height / align) * align)
+    return width, height
+
+
+def resize_for_model(img: Image.Image, max_width: int, align: int = 1) -> Image.Image:
+    size = model_size(img.width, img.height, max_width, align)
+    if size == img.size:
         return img
-    h = round(img.height * max_width / img.width)
-    return img.resize((max_width, h), Image.Resampling.LANCZOS)
+    return img.resize(size, Image.Resampling.LANCZOS)
 
 
 def find_dxcam_output(outputs: list[list], device: str) -> tuple[int, int] | None:
@@ -108,7 +130,7 @@ class ScreenCapture:
     """Capture dxcam d'un ou plusieurs écrans (voir `perception.monitors`)."""
 
     def __init__(self, monitors="active", max_width: int = 1280,
-                 multi_max_width: int = 1024, max_screens: int = 3):
+                 multi_max_width: int = 1024, max_screens: int = 3, align: int = 32):
         import dxcam  # Windows uniquement
 
         from couchdive.perception.monitors import list_monitors, parse_monitor_spec
@@ -119,6 +141,7 @@ class ScreenCapture:
         self.max_width = max_width
         self.multi_max_width = multi_max_width
         self.max_screens = max_screens
+        self.align = align
         self.monitors = list_monitors()
         self._cams: dict[int, object] = {}
         self._last: dict[int, np.ndarray] = {}
@@ -154,8 +177,8 @@ class ScreenCapture:
             arr = cam.grab()
         self._last[m.index] = arr
         full = Image.fromarray(arr)
-        return Frame(image=resize_to_width(full, max_width), screen_w=full.width,
-                     screen_h=full.height, timestamp=time.perf_counter(), monitor=m)
+        return Frame(image=resize_for_model(full, max_width, self.align), screen_w=full.width,
+                     screen_h=full.height, timestamp=time.perf_counter(), monitor=m, full=full)
 
     def _grab(self, chosen: list[Monitor], active: int | None) -> Snapshot:
         width = self.max_width if len(chosen) == 1 else self.multi_max_width
