@@ -65,8 +65,14 @@ def test_schema_intent_en_premier():
     assert s["properties"]["intent"]["enum"] == ["repondre", "agir"]
     types = [v["properties"]["type"].get("const") or v["properties"]["type"]["enum"][0]
              for v in s["properties"]["action"]["anyOf"]]
-    assert set(types) == {"click", "type", "hotkey", "scroll", "point", "wait", "say", "done"}
-    assert "title" not in json.dumps(s)
+    assert set(types) == {"click", "double_click", "window", "type", "hotkey", "scroll",
+                          "point", "wait", "say", "done"}
+    assert '"title": "' not in json.dumps(s)          # aucun titre pydantic
+    window = next(v for v in s["properties"]["action"]["anyOf"]
+                  if v["properties"]["type"].get("const") == "window")
+    assert "title" in window["properties"]           # mais le champ title de window reste
+    assert window["properties"]["op"]["enum"] == ["close", "minimize", "maximize",
+                                                  "restore", "focus"]
 
 
 def test_schema_reponse_seule_interdit_toute_action():
@@ -123,8 +129,13 @@ class Cap:
     def grab(self):
         return Snapshot([Frame(Image.new("RGB", (64, 36)), 2560, 1440, 0.0)])
 
-    def wait_until_settled(self, before, timeout_s, stop_event=None):
-        return before
+    def reference(self, before):
+        return 0
+
+    def settle(self, before, ref, params, stop_event=None):
+        from couchdive.perception.settle import SettleResult
+
+        return SettleResult()
 
 
 class Quiet:

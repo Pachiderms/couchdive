@@ -49,13 +49,15 @@ src/couchdive/
   agent/intent.py       répondre ou agir : pré-filtre sans modèle, schéma JSON imposé
   eval_intent.py        jeu de 40 phrases « répondre ou agir » (tasks.ps1 eval-intent)
   calibrate.py          mesure de la précision (tasks.ps1 calibrate)
-  perception/screen.py  capture dxcam par écran (Snapshot), redimensionnement, stabilité
+  perception/screen.py  capture dxcam par écran (Snapshot), redimensionnement
+  perception/settle.py  attente de stabilité après une action, résultat observé (pur)
   perception/monitors.py écrans, disposition du bureau virtuel, choix (tasks.ps1 monitors)
   perception/uia.py     éléments cliquables de la fenêtre active (pywinauto)
   model/client.py       client llama-server (API compatible OpenAI)
   control/executor.py   souris / clavier (pynput)
   control/coords.py     conversion coordonnées modèle → écran (fonction pure)
   control/safety.py     confirmations, listes blanche/noire
+  control/windows.py    fenêtres : liste numérotée, choix par titre, fermer/réduire/agrandir (Win32)
   control/stop.py       arrêt d'urgence : double Échap, Ctrl+C, arrêt forcé
   voice/stt.py          micro → VAD → faster-whisper
   voice/audio.py        choix du micro, rééchantillonnage, niveaux (pur)
@@ -63,11 +65,13 @@ src/couchdive/
   voice/tts.py          synthèse vocale (pyttsx3 ou kokoro)
   ui/overlay.py         calques transparents PyQt6, un par écran
   ui/null_bridge.py     remplaçant sans Qt (--no-overlay)
-  utils/metrics.py      journal CSV des latences (logs/steps.csv)
+  utils/metrics.py      journaux CSV : étapes (logs/steps.csv), tâches (logs/tasks.csv)
+  utils/stats.py        taux de réussite et latences (tasks.ps1 stats)
   utils/debug.py        images de débogage annotées (debug.save_clicks)
 config.yaml             réglages (modèle, perception, voix, sécurité…)
 docs/VRAM_BUDGET.md     budget VRAM détaillé et leviers
 docs/PRECISION.md       chaîne des coordonnées, calibrage, modèles de grounding
+docs/FIABILITE.md       stabilité après action, double-clic, actions fenêtre, banc de validation
 scripts/                start_llama_server.ps1, check_vram.py
 tests/                  tests pytest (sans matériel)
 ```
@@ -90,6 +94,7 @@ python scripts/check_vram.py [--watch]
 .\tasks.ps1 monitors               # numéros, tailles et positions des écrans
 .\tasks.ps1 calibrate              # précision des clics (mire ; -Screen : vrai écran)
 .\tasks.ps1 eval-intent -Model     # répondre ou agir : 40 phrases contre le serveur
+.\tasks.ps1 stats                  # taux de réussite (logs/tasks.csv) et latences
 ```
 
 ## Testé ou non testé : toujours le dire
@@ -120,9 +125,10 @@ pouvoir se mesurer :
 - **Latence par action** : `utils/metrics.py` écrit `logs/steps.csv`
   (capture_s, uia_s, model_s, exec_s, settle_s, total_s). Ajoute une colonne
   plutôt que d'en supprimer une.
-- **Taux de réussite** : pas encore mesuré par tâche (seul `ok` par étape
-  existe). Toute comparaison de modèles doit le donner sur un banc de tâches
-  fixe.
+- **Taux de réussite** : `logs/tasks.csv` (une ligne par tâche, colonne
+  `outcome`) et `tasks.ps1 stats`. `done` est ce que le modèle affirme, pas une
+  vérification. Toute comparaison de modèles doit le donner sur un banc de tâches
+  fixe (`docs/FIABILITE.md`).
 
 ## Pièges connus
 
@@ -175,6 +181,16 @@ pouvoir se mesurer :
   échoue (DLL cuBLAS/cuDNN), au chargement ou à la première transcription. Une
   erreur dans `VoiceListener` doit être journalisée (`[voix]`), jamais avalée.
   Diagnostic : `tasks.ps1 mic` / `make mic`.
+- **Attente après une action** : `perception/settle.py` compare des miniatures
+  (référence prise juste avant l'action, zones déjà animées ignorées) et décrit
+  le résultat observé dans l'historique. Ne recapture jamais sans cette attente :
+  l'agent verrait l'ancien état et referait l'action (pause puis relance d'une
+  vidéo). Même action juste après un changement visible : `toggle_guard`.
+- **Fichiers** : ouverture par `double_click` (sous-classe de `Click`, mêmes
+  garde-fous). Indice UIA « double-clic pour ouvrir » dans `explorer.exe`.
+- **Fenêtres** : `window` (fermer, réduire, agrandir, restaurer, premier plan)
+  agit par Win32 sur la fenêtre choisie dans la liste numérotée, jamais par un
+  clic sur la barre de titre. Titre ambigu : confirmation (`SafetyGate`).
 - **Arbre UIA lent ou vide** : `UIAReader` coupe à 0,25 s et renvoie une liste
   vide en cas d'erreur ; le modèle doit alors se rabattre sur les coordonnées.
 - **Qt exige le thread principal** : l'overlay tourne dans `main()`, l'agent

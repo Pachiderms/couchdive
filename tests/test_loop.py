@@ -29,8 +29,13 @@ class FakeCapture:
 
         return Snapshot([Frame(Image.new("RGB", (64, 36)), 2560, 1440, 0.0)])
 
-    def wait_until_settled(self, before, timeout_s, stop_event=None):
-        return before
+    def reference(self, before):
+        return 0
+
+    def settle(self, before, ref, params, stop_event=None):
+        from couchdive.perception.settle import SettleResult
+
+        return SettleResult()
 
 
 class FakeExecutor:

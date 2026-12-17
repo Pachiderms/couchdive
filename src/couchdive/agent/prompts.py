@@ -7,8 +7,9 @@ from couchdive.perception.screen import Snapshot
 from couchdive.perception.uia import UIElement, format_elements
 
 SYSTEM_PROMPT = """Tu es un agent qui pilote un ordinateur Windows à la place de l'utilisateur.
-À chaque étape tu reçois : l'objectif, l'historique des actions, une capture d'écran
-et (si disponible) la liste numérotée des éléments cliquables.
+À chaque étape tu reçois : l'objectif, l'historique des actions avec le résultat observé
+après chacune, une capture d'écran, la liste des fenêtres ouvertes et (si disponible)
+la liste numérotée des éléments cliquables.
 
 Réponds UNIQUEMENT par un objet JSON, sans texte autour :
 {"intent": "repondre"|"agir", "thought": "<raisonnement court>", "risky": <true|false>, "action": {...}}
@@ -34,7 +35,10 @@ Exemples :
 
 Actions possibles :
 - {"type":"click","element_id":N}  ou  {"type":"click","x":X,"y":Y,"target":"bouton Enregistrer"}
-  (+ "button":"right", "double":true ; "target" décrit en quelques mots ce que tu vises)
+  (+ "button":"right" ; "target" décrit en quelques mots ce que tu vises)
+- {"type":"double_click","element_id":N}  ou  {"type":"double_click","x":X,"y":Y,"target":"fichier rapport.pdf"}
+- {"type":"window","op":"close"|"minimize"|"maximize"|"restore"|"focus","window":N}
+  (N : numéro dans la liste des fenêtres ; sinon "title":"partie du titre" ; sans les deux : fenêtre active)
 - {"type":"type","text":"...","submit":false}
 - {"type":"hotkey","keys":["ctrl","l"]}
 - {"type":"scroll","dy":-5}
@@ -49,7 +53,17 @@ Règles :
 - Coordonnées : {coord_hint}
 {screens_hint}- Mets "risky": true pour toute action qui envoie, publie, supprime, paie ou modifie un réglage.
 - Ne saisis jamais de mot de passe ni de numéro de carte : utilise "say" pour demander à l'utilisateur de le faire.
-- Une seule action par réponse. Vérifie sur la capture suivante que l'action a marché.
+- Fichiers, dossiers, raccourcis et icônes du bureau (Explorateur, bureau, élément
+  marqué « double-clic pour ouvrir ») : pour les OUVRIR, utilise double_click. Un clic
+  simple ne fait que les sélectionner. Boutons, liens, menus, onglets : click simple.
+- Pour fermer, réduire, agrandir, restaurer ou mettre au premier plan une fenêtre,
+  utilise TOUJOURS l'action window avec son numéro dans la liste des fenêtres, jamais
+  un clic sur les boutons de la barre de titre (_ □ ×).
+- Une seule action par réponse. Lis le « résultat observé » de l'action précédente dans
+  l'historique et vérifie sur la capture qu'elle a marché avant d'agir à nouveau.
+- Lecture/pause, son coupé, cases à cocher, interrupteurs sont des BASCULES : refaire la
+  même action annule la précédente. Si l'écran a changé après ton action, ne la répète
+  pas : vérifie l'état sur la capture et réponds done si l'objectif est atteint.
 - Si l'utilisateur pose une question ou te salue sans rien demander de faire, réponds
   une seule fois avec "say" : la tâche s'arrête et il te répondra.
 """
@@ -86,10 +100,12 @@ def build_messages(
     with_intent: bool = True,
     act_only: bool = False,
     previous: str = "",
+    windows: list | None = None,
 ) -> list[dict]:
     """`reply_only` : le pré-filtre a vu une simple question (seul say permis).
     `with_intent=False` : ancien prompt sans le champ intent (comparaison).
-    `previous` : dernier échange (« Veux-tu que je le fasse ? » -> « oui »)."""
+    `previous` : dernier échange (« Veux-tu que je le fasse ? » -> « oui »).
+    `windows` : fenêtres ouvertes (`control.windows.WinInfo`), pour l'action window."""
     system = (SYSTEM_PROMPT.replace("{coord_hint}", COORD_HINTS[coord_mode])
               .replace("{screens_hint}", SCREENS_HINT if snap.multi else ""))
     if not with_intent:
@@ -115,6 +131,10 @@ def build_messages(
                  f"(les autres ne sont pas montrés) : {f.img_w}x{f.img_h} px.\n")
     else:
         text += f"Capture : {frames[0].img_w}x{frames[0].img_h} px.\n"
+    if windows:
+        from couchdive.control.windows import format_windows
+
+        text += f"\nFenêtres ouvertes (de la plus haute à la plus basse) :\n{format_windows(windows)}\n"
     if elements:
         text += f"\nÉléments cliquables (fenêtre active) :\n{format_elements(elements)}\n"
     text += "\nQuelle est la prochaine action ?"

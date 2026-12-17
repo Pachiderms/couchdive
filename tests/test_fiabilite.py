@@ -1,0 +1,393 @@
+"""Fiabilité des actions : bascules (lecture/pause), double-clic, fenêtres, mesures."""
+
+import csv
+import json
+import queue
+import threading
+
+import pytest
+from PIL import Image
+
+from couchdive.agent.actions import Click, DoubleClick, WindowAction, parse_step
+from couchdive.agent.intent import wants_to_open
+from couchdive.agent.loop import Agent, is_toggle_candidate
+from couchdive.agent.prompts import build_messages
+from couchdive.config import Config
+from couchdive.control.safety import Decision, SafetyGate
+from couchdive.control.windows import (
+    WindowChoice,
+    WinInfo,
+    check_outcome,
+    format_windows,
+    match_windows,
+    number,
+    resolve_window,
+)
+from couchdive.perception.screen import Frame, Snapshot
+from couchdive.perception.settle import SettleResult
+from couchdive.perception.uia import OPEN_HINT, UIElement, format_elements, open_hint
+from couchdive.ui.null_bridge import NullBridge
+
+
+def wins():
+    return number([
+        WinInfo(101, "Lecture vidéo - YouTube - Google Chrome", "chrome.exe", active=True),
+        WinInfo(102, "Sans titre - Bloc-notes", "notepad.exe"),
+        WinInfo(103, "rapport.docx - Word", "winword.exe", maximized=True),
+        WinInfo(104, "Documents", "explorer.exe", minimized=True),
+        WinInfo(105, "Téléchargements", "explorer.exe"),
+    ])
+
+
+# --- fenêtres : choix et vérification (pur) -----------------------------------------
+
+def test_liste_des_fenetres_pour_le_modele():
+    text = format_windows(wins())
+    assert "[1] « Lecture vidéo - YouTube - Google Chrome » (chrome.exe, active)" in text
+    assert "[3] « rapport.docx - Word » (winword.exe, agrandie)" in text
+    assert "[4] « Documents » (explorer.exe, réduite)" in text
+
+
+@pytest.mark.parametrize("query, ids", [
+    ("Documents", [4]),                  # titre exact
+    ("youtube", [1]),                    # partie du titre, sans casse
+    ("telechargements", [5]),            # sans accents
+    ("notepad", [2]),                    # nom du programme
+    ("explorer", [4, 5]),                # deux fenêtres du même programme
+    ("word rapport", [3]),               # tous les mots
+    ("Paint", []),
+])
+def test_correspondance_par_titre(query, ids):
+    assert [w.id for w in match_windows(wins(), query)] == ids
+
+
+def test_choix_par_numero_puis_titre_puis_fenetre_active():
+    ws = wins()
+    assert resolve_window(2, "", ws).win.hwnd == 102
+    assert resolve_window(9, "", ws).error
+    assert resolve_window(None, "", ws).win.hwnd == 101            # active
+    c = resolve_window(None, "Bloc-notes", ws)
+    assert c.win.hwnd == 102 and not c.ambiguous
+    amb = resolve_window(None, "explorer", ws)
+    assert amb.ambiguous and amb.win.hwnd == 104                  # la plus haute
+    assert "aucune fenêtre" in resolve_window(None, "Paint", ws).error
+
+
+def test_titre_ambigu_prefere_la_fenetre_active():
+    ws = number([WinInfo(1, "Doc A - Word", "winword.exe"),
+                 WinInfo(2, "Doc B - Word", "winword.exe", active=True)])
+    c = resolve_window(None, "Word", ws)
+    assert c.win.hwnd == 2 and c.ambiguous
+
+
+@pytest.mark.parametrize("op, state, ok", [
+    ("minimize", (True, True, False, False), True),
+    ("minimize", (True, False, False, True), False),
+    ("maximize", (True, False, True, True), True),
+    ("restore", (True, False, False, True), True),
+    ("restore", (True, False, True, True), False),
+    ("close", (False, False, False, False), True),
+    ("close", (True, False, False, True), False),
+    ("focus", (True, False, False, True), True),
+    ("focus", (True, True, False, False), False),
+])
+def test_verification_apres_action_fenetre(op, state, ok):
+    assert check_outcome(op, *state)[0] is ok
+
+
+def test_garde_fou_titre_ambigu_demande_confirmation():
+    gate = SafetyGate([], [], ["keepass.exe"])
+    step = parse_step('{"action":{"type":"window","op":"close","title":"explorer"}}')
+    choice = resolve_window(None, "explorer", wins())
+    decision, reason = gate.check(step, [], window=choice)
+    assert decision == Decision.CONFIRM
+    assert "fermer la fenêtre « Documents »" in reason and "2 fenêtres" in reason
+    sure = resolve_window(2, "", wins())
+    assert gate.check(step, [], window=sure)[0] == Decision.ALLOW
+    kp = WindowChoice(WinInfo(9, "Base - KeePass", "keepass.exe"), [])
+    assert gate.check(step, [], window=kp)[0] == Decision.BLOCK
+
+
+def test_garde_fou_double_clic_comme_un_clic():
+    gate = SafetyGate(["supprimer"], [], [])
+    step = parse_step('{"action":{"type":"double_click","element_id":0}}')
+    el = [UIElement(0, "Supprimer", "Button", 10, 10)]
+    assert gate.check(step, el)[0] == Decision.CONFIRM
+
+
+# --- double-clic ---------------------------------------------------------------------
+
+def test_indice_double_clic_dans_l_explorateur():
+    assert open_hint("explorer.exe", "ListItem") == OPEN_HINT
+    assert open_hint("chrome.exe", "ListItem") == ""
+    assert open_hint("explorer.exe", "Button") == ""
+    el = [UIElement(0, "rapport.pdf", "ListItem", 5, 5, hint=OPEN_HINT)]
+    assert format_elements(el) == "[0] ListItem 'rapport.pdf' (double-clic pour ouvrir)"
+
+
+@pytest.mark.parametrize("texts, attendu", [
+    (("ouvrir le fichier rapport.pdf",), True),
+    (("", "dossier Documents", "Ouvre mes documents"), True),
+    (("je lance le programme",), True),
+    (("sélectionner le fichier",), False),
+    (("cliquer sur Couvrir",), False),           # « ouvr » au milieu d'un mot
+])
+def test_veut_ouvrir(texts, attendu):
+    assert wants_to_open(*texts) is attendu
+
+
+def test_executor_double_clic():
+    from couchdive.control.executor import Executor
+
+    class Mouse:
+        position = (0, 0)
+        clicks = []
+
+        def click(self, btn, n):
+            self.clicks.append(n)
+
+    ex = Executor.__new__(Executor)        # sans pynput
+    ex.mouse, ex.Button = Mouse(), type("B", (), {"left": "L", "right": "R"})
+    ex.move_duration_s, ex.stop_event = 0.0, threading.Event()
+    snap = Snapshot([Frame(Image.new("RGB", (64, 36)), 2560, 1440, 0.0)])
+    ex.execute(DoubleClick(type="double_click", x=1, y=1), snap, [], pos=(5, 5))
+    ex.execute(Click(type="click", x=1, y=1), snap, [], pos=(5, 5))
+    assert Mouse.clicks == [2, 1]
+
+
+def test_bascules():
+    assert is_toggle_candidate(Click(type="click", x=1, y=1))
+    assert is_toggle_candidate(parse_step('{"action":{"type":"hotkey","keys":["space"]}}').action)
+    assert not is_toggle_candidate(parse_step('{"action":{"type":"hotkey","keys":["down"]}}').action)
+    assert not is_toggle_candidate(parse_step('{"action":{"type":"scroll","dy":-3}}').action)
+
+
+def test_prompt_contient_fenetres_et_consignes():
+    snap = Snapshot([Frame(Image.new("RGB", (64, 36)), 2560, 1440, 0.0)])
+    msgs = build_messages("réduis YouTube", [], snap, [], "norm1000", 6, windows=wins())
+    system, text = msgs[0]["content"], msgs[1]["content"][0]["text"]
+    assert "double_click" in system and '"type":"window"' in system
+    assert "BASCULES" in system
+    assert "Fenêtres ouvertes" in text and "[2] « Sans titre - Bloc-notes »" in text
+
+
+# --- boucle avec composants simulés ---------------------------------------------------
+
+class Model:
+    def __init__(self, *actions):
+        self.replies = [json.dumps({"thought": t, "action": a}) for t, a in actions]
+        self.texts = []
+
+    def complete(self, msgs, response_format=None):
+        self.texts.append(msgs[1]["content"][0]["text"])
+        return self.replies.pop(0), 0.01
+
+
+class Capture:
+    """`results` : résultat d'attente renvoyé après chaque action, dans l'ordre."""
+
+    def __init__(self, *results):
+        self.results = list(results)
+
+    def grab(self):
+        return Snapshot([Frame(Image.new("RGB", (64, 36)), 2560, 1440, 0.0)])
+
+    def reference(self, before):
+        return 0
+
+    def settle(self, before, ref, params, stop_event=None):
+        return self.results.pop(0) if self.results else SettleResult()
+
+
+class Exec:
+    def __init__(self):
+        self.done = []
+
+    def execute(self, a, snap, els, pos=None):
+        self.done.append(a)
+
+
+class Speaker:
+    """Répond « oui » dans la file dès qu'une confirmation est demandée."""
+
+    def __init__(self, inputs, answer="oui"):
+        self.inputs, self.answer, self.said = inputs, answer, []
+
+    def say(self, t):
+        self.said.append(t)
+        if "Je confirme" in t:
+            self.inputs.put(self.answer)
+
+
+class Metrics:
+    def __init__(self):
+        self.rows, self.tasks = [], []
+
+    def log(self, **row):
+        self.rows.append(row)
+
+    def log_task(self, **row):
+        self.tasks.append(row)
+
+
+class Uia:
+    def __init__(self, elements):
+        self.elements = elements
+
+    def snapshot(self):
+        return self.elements
+
+
+class Windows:
+    def __init__(self, ws, after=(True, True, False, False)):
+        self.ws, self.after, self.applied = ws, after, []
+
+    def list(self):
+        return self.ws
+
+    def apply(self, op, win):
+        self.applied.append((op, win.hwnd))
+
+    def state(self, hwnd):
+        return self.after
+
+
+def agent(model, capture=None, uia=None, windows=None, safety=None, answer="oui"):
+    inputs = queue.Queue()
+    ex, met = Exec(), Metrics()
+    a = Agent(Config(), model, capture or Capture(), uia, ex,
+              safety or SafetyGate([], [], []), NullBridge(), Speaker(inputs, answer), met,
+              inputs, threading.Event(), None, windows=windows)
+    return a, ex, met
+
+
+CHANGED = SettleResult(seconds=0.5, changed_frac=0.01, region="au centre")
+PAUSED = SettleResult(seconds=0.4, animated_frac=0.2, animation_stopped=True)
+PLAY = {"type": "click", "x": 500, "y": 500, "target": "vidéo"}
+
+
+def test_pause_video_pas_relancee_par_erreur():
+    """Problème signalé : pause puis relance de la vidéo. La 2e fois, le même clic
+    n'est pas exécuté ; le modèle voit le résultat observé et termine."""
+    model = Model(("mettre en pause", PLAY), ("toujours en lecture ?", PLAY),
+                  ("en pause", {"type": "done", "summary": "Vidéo en pause."}))
+    a, ex, met = agent(model, Capture(PAUSED))
+    assert a.run_task("mets la vidéo en pause") == "Vidéo en pause."
+    assert len(ex.done) == 1
+    assert "résultat observé : une zone animée s'est arrêtée (vidéo mise en pause ?)" \
+        in model.texts[1]
+    assert "bascule" in model.texts[2]
+    assert [r["action"] for r in met.rows] == ["click", "toggle_guard"]
+    assert met.rows[0]["observed"] == "anim_arretee"
+    assert met.tasks[0]["outcome"] == "done" and met.tasks[0]["actions"] == 1
+
+
+def test_bascule_renvoyee_une_seconde_fois_est_executee():
+    model = Model(("suivant", PLAY), ("suivant", PLAY), ("encore", PLAY),
+                  ("fini", {"type": "done"}))
+    a, ex, _ = agent(model, Capture(CHANGED, CHANGED))
+    assert a.run_task("clique deux fois sur suivant") == "C'est fait."
+    assert len(ex.done) == 2
+
+
+def test_pas_de_garde_si_l_ecran_n_a_pas_change():
+    model = Model(("clic", PLAY), ("encore", PLAY), ("fini", {"type": "done"}))
+    a, ex, _ = agent(model, Capture(SettleResult(), SettleResult()))
+    a.run_task("x")
+    assert len(ex.done) == 2
+    assert "aucun changement visible" in model.texts[1]
+
+
+def test_reduire_une_fenetre_par_son_numero():
+    ws = Windows(wins())
+    model = Model(("réduire YouTube", {"type": "window", "op": "minimize", "window": 1}),
+                  ("fait", {"type": "done", "summary": "Réduite."}))
+    a, ex, met = agent(model, windows=ws)
+    assert a.run_task("réduis la fenêtre YouTube") == "Réduite."
+    assert ws.applied == [("minimize", 101)] and ex.done == []
+    assert "Fenêtres ouvertes" in model.texts[0]
+    assert "fenêtre réduite" in model.texts[1]
+    assert met.rows[0]["action"] == "window" and met.rows[0]["ok"] is True
+
+
+def test_fenetre_pas_reduite_est_signalee():
+    ws = Windows(wins(), after=(True, False, False, True))
+    model = Model(("réduire", {"type": "window", "op": "minimize", "window": 2}),
+                  ("?", {"type": "done"}))
+    a, _, met = agent(model, windows=ws)
+    a.run_task("réduis le bloc-notes")
+    assert "fenêtre PAS réduite" in model.texts[1]
+    assert met.tasks[0]["failed_actions"] == 1
+
+
+def test_fenetre_introuvable_n_execute_rien():
+    ws = Windows(wins())
+    model = Model(("fermer", {"type": "window", "op": "close", "title": "Paint"}),
+                  ("ok", {"type": "done"}))
+    a, _, _ = agent(model, windows=ws)
+    a.run_task("ferme Paint")
+    assert ws.applied == []
+    assert "aucune fenêtre ne correspond à « Paint »" in model.texts[1]
+
+
+@pytest.mark.parametrize("answer, applied", [("oui", [("close", 104)]), ("non", [])])
+def test_titre_ambigu_confirmation(answer, applied):
+    ws = Windows(wins(), after=(False, False, False, False))
+    model = Model(("fermer", {"type": "window", "op": "close", "title": "explorer"}),
+                  ("ok", {"type": "done"}))
+    a, _, _ = agent(model, windows=ws, answer=answer)
+    a.run_task("ferme l'explorateur")
+    assert ws.applied == applied
+    if not applied:
+        assert '"window": N' in model.texts[1]
+
+
+def test_clic_simple_pour_ouvrir_un_fichier_devient_double_clic():
+    els = [UIElement(0, "rapport.pdf", "ListItem", 50, 50, 0, 0, 100, 100, hint=OPEN_HINT)]
+    model = Model(("ouvrir le fichier rapport.pdf", {"type": "click", "element_id": 0}),
+                  ("ok", {"type": "done"}))
+    a, ex, _ = agent(model, uia=Uia(els))
+    a.run_task("ouvre rapport.pdf")
+    assert isinstance(ex.done[0], DoubleClick)
+    assert "double-clic pour ouvrir" in model.texts[0]
+    assert "changé en double-clic" in model.texts[1]
+
+
+def test_clic_simple_pour_selectionner_reste_simple():
+    els = [UIElement(0, "rapport.pdf", "ListItem", 50, 50, 0, 0, 100, 100, hint=OPEN_HINT)]
+    model = Model(("sélectionner le fichier", {"type": "click", "element_id": 0}),
+                  ("ok", {"type": "done"}))
+    a, ex, _ = agent(model, uia=Uia(els))
+    a.run_task("sélectionne rapport.pdf")
+    assert type(ex.done[0]) is Click
+
+
+def test_journal_des_taches(tmp_path):
+    from couchdive.utils.metrics import TASK_FIELDS, Metrics as M
+
+    m = M(str(tmp_path / "steps.csv"), str(tmp_path / "tasks.csv"))
+    m.log_task(task_id="a", goal="x", outcome="done", steps=2)
+    rows = list(csv.DictReader((tmp_path / "tasks.csv").open(encoding="utf-8")))
+    assert list(rows[0]) == TASK_FIELDS and rows[0]["outcome"] == "done"
+
+
+def test_window_action_schema():
+    w = WindowAction(type="window", op="maximize", title="Word")
+    assert w.window is None and w.op == "maximize"
+
+
+def test_resume_des_mesures():
+    from couchdive.utils.stats import summarize
+
+    tasks = [{"outcome": "done"}, {"outcome": "loop"}, {"outcome": "say"}, {"outcome": "done"}]
+    steps = [{"action": "click", "ok": "True", "total_s": "2.0", "model_s": "1.5",
+              "settle_s": "0.4", "observed": "partiel"},
+             {"action": "click", "ok": "False", "total_s": "4.0", "model_s": "1.0",
+              "settle_s": "", "observed": ""},
+             {"action": "window", "ok": "True", "total_s": "1.0", "model_s": "0.8",
+              "settle_s": "0.3", "observed": "grand"}]
+    r = summarize(tasks, steps)
+    assert r["action_tasks"] == 3 and r["success_rate"] == 0.667
+    assert r["per_action"]["click"] == {"n": 2, "ok": 1, "total_s": 3.0, "model_s": 1.25,
+                                        "settle_s": 0.4}
+    assert r["observed"] == {"partiel": 1, "grand": 1}

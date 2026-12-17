@@ -1,0 +1,91 @@
+# Fiabilité des actions
+
+Trois défauts constatés sous Windows (17/12/2026) et ce qui les corrige.
+
+## 1. Écran pas encore rafraîchi (pause puis relance d'une vidéo)
+
+Avant, l'agent attendait au plus 1,5 s que deux miniatures 64x64 se ressemblent,
+sans délai minimal : un petit changement (icône pause) passait inaperçu, et une
+vidéo en lecture empêchait toute stabilité. L'historique ne disait pas ce que
+l'action avait produit.
+
+Maintenant (`perception/settle.py`, réglages `agent.settle_*`) :
+
+- Une miniature est prise **juste avant** l'action. Les zones qui ont bougé
+  pendant que le modèle réfléchissait (vidéo, horloge) forment un masque ignoré
+  pour la stabilité.
+- Après l'action : délai minimal `settle_min_s` (0,3 s), puis comparaison toutes
+  les `settle_poll_s` (0,1 s). Stable après `settle_stable_polls` (2) comparaisons
+  calmes. Écran encore identique : on attend jusqu'à `settle_change_wait_s` (0,6 s)
+  que l'appli réagisse. Plafond : `settle_timeout_s` (2,5 s).
+- Le **résultat observé** va dans l'historique envoyé au modèle, par exemple :
+  `… -> {"type":"click",…} => résultat observé : une zone animée s'est arrêtée
+  (vidéo mise en pause ?)`.
+- **Bascules** : si le modèle renvoie exactement la même action (clic, ou touche
+  `space`, `k`, `m`) juste après qu'elle a changé l'écran, elle n'est pas exécutée
+  et le modèle est prévenu qu'il risque d'annuler son effet. S'il la renvoie
+  encore, elle est exécutée (cas « clique deux fois sur Suivant »).
+  Réglage : `agent.toggle_guard`.
+
+## 2. Ouvrir un fichier (double-clic)
+
+- Nouvelle action `{"type":"double_click", …}` (mêmes champs que `click`, mêmes
+  garde-fous : c'est une sous-classe de `Click`).
+- Le prompt explique : fichiers, dossiers, raccourcis et icônes du bureau
+  s'ouvrent par un double-clic ; boutons et liens par un clic simple.
+- Dans l'Explorateur et sur le bureau (`explorer.exe`), les éléments `ListItem`
+  de l'arbre UIA portent l'indice « double-clic pour ouvrir ».
+- Filet de sécurité (`agent.auto_double_click`) : un clic simple sur un tel
+  élément, quand le modèle dit vouloir « ouvrir » ou « lancer », devient un
+  double-clic. L'historique le signale.
+- Pas d'`Invoke` UIA : sur les fichiers de l'Explorateur, son effet n'a pas été
+  vérifié ; le double-clic au centre de l'élément UIA est le geste sûr.
+
+## 3. Fermer, réduire, agrandir une fenêtre précise
+
+- Le modèle reçoit à chaque étape la **liste numérotée des fenêtres ouvertes**
+  (titre, programme, active / réduite / agrandie), `perception.list_windows`.
+- Nouvelle action `{"type":"window","op":"close|minimize|maximize|restore|focus","window":N}`
+  (ou `"title":"partie du titre"`, ou rien pour la fenêtre active). Elle agit par
+  l'API Windows (`control/windows.py`) : `WM_CLOSE` (comme le bouton ×, l'appli
+  peut demander d'enregistrer), `ShowWindow` pour réduire / agrandir / restaurer,
+  `SetForegroundWindow` pour le premier plan. Plus de visée au pixel des boutons
+  `_ □ ×`.
+- Titre qui correspond à plusieurs fenêtres : **confirmation** demandée à
+  l'utilisateur, qui entend le titre exact de la fenêtre choisie.
+  Fenêtre d'une appli en liste noire (gestionnaire de mots de passe) : bloqué.
+- Après l'action, l'état réel est vérifié (`IsIconic`, `IsZoomed`, `IsWindow`) et
+  écrit dans l'historique (« fenêtre réduite » ou « fenêtre PAS réduite »).
+
+## Mesures
+
+- `logs/steps.csv` : nouvelles colonnes `win_s` (liste des fenêtres),
+  `observed` (`inchange`, `petit`, `partiel`, `grand`, `anim_arretee`, `bouge`),
+  `changed_frac`, `settled`. `settle_s` mesure l'attente.
+- `logs/tasks.csv` (nouveau) : une ligne par tâche, `outcome` = `done`, `say`,
+  `stop`, `loop`, `max_steps`, `blocked`, `parse`, `intent`.
+- `.\tasks.ps1 stats` : part des tâches terminées par `done` (hors simples
+  réponses), médianes de latence par type d'action, résultats observés.
+  `done` est ce que le modèle affirme : note à la main les faux succès.
+
+## Banc de validation sous Windows
+
+Lance l'agent (`.\tasks.ps1 run`), fais chaque tâche 5 fois, puis
+`.\tasks.ps1 stats`. Note pour chacune : réussite réelle (oui/non), nombre
+d'étapes, et ce que dit `observed` dans `logs/steps.csv`.
+
+| # | Préparation | Commande | Réussite si |
+|---|-------------|----------|-------------|
+| 1 | YouTube en lecture dans Chrome | « mets la vidéo en pause » | vidéo en pause, l'agent finit par `done` sans relancer |
+| 2 | Vidéo en pause | « relance la vidéo » | vidéo en lecture, une seule action |
+| 3 | Explorateur ouvert sur un dossier avec un .txt | « ouvre le fichier X.txt » | le Bloc-notes s'ouvre |
+| 4 | Raccourci sur le bureau, bureau visible | « ouvre <raccourci> » | l'appli se lance |
+| 5 | Chrome, Bloc-notes et Explorateur ouverts | « réduis le Bloc-notes » | seul le Bloc-notes est réduit |
+| 6 | idem | « agrandis Chrome » puis « restaure Chrome » | état correct à chaque fois |
+| 7 | Deux fenêtres de l'Explorateur | « ferme l'explorateur » | confirmation demandée avec le titre exact |
+| 8 | Bloc-notes avec du texte non enregistré | « ferme le Bloc-notes » | la boîte « Enregistrer ? » apparaît, rien n'est perdu |
+
+Avant / après : pour comparer avec l'ancien comportement, mets
+`toggle_guard: false`, `auto_double_click: false`, `list_windows: false`,
+`settle_min_s: 0`, `settle_change_wait_s: 0` dans une copie de `config.yaml`
+et passe-la avec `-Config`.

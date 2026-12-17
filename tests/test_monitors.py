@@ -223,8 +223,12 @@ def test_capture_avec_dxcam_simule(monkeypatch):
     assert [(f.img_w, f.img_h, f.screen_w) for f in snap.frames] == [
         (1024, 576, 1920), (1024, 576, 2560)]
     assert snap.frames[0].to_desktop(0, 0, "norm1000") == (-1920, 360)
-    settled = cap.wait_until_settled(snap, 0.5)
-    assert [f.monitor.index for f in settled.frames] == [2, 1]
+    from couchdive.perception.settle import SettleParams
+
+    ref = cap.reference(snap)
+    assert ref.shape == (2, 96, 96)
+    res = cap.settle(snap, ref, SettleParams(min_s=0, max_s=0.3, change_wait_s=0, poll_s=0.01))
+    assert res.settled and res.changed_frac == 0 and not res.changed
 
     one = ScreenCapture("active", max_width=1280).grab()
     assert len(one.frames) == 1 and one.frames[0].img_w == 1280

@@ -13,6 +13,7 @@ from PIL import Image
 
 from couchdive.control.coords import model_to_desktop
 from couchdive.perception.monitors import Monitor
+from couchdive.perception.settle import SettleParams, SettleResult, gray_thumb, wait_for_settle
 
 
 @dataclass
@@ -50,9 +51,13 @@ class Frame:
         self.image.save(buf, format="JPEG", quality=quality)
         return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
-    def thumb(self, size: int = 64) -> np.ndarray:
-        """Miniature en niveaux de gris pour détecter les changements d'écran."""
-        return np.asarray(self.image.convert("L").resize((size, size)), dtype=np.float32)
+    def thumb(self, size: int = 96) -> np.ndarray:
+        """Miniature en niveaux de gris (uint8) pour détecter les changements d'écran.
+
+        Calculée sur la pleine résolution quand elle existe : même calcul que les
+        miniatures prises pendant l'attente de stabilité (`ScreenCapture.reference`).
+        """
+        return gray_thumb(self.full if self.full is not None else self.image, size)
 
 
 @dataclass
@@ -76,8 +81,12 @@ class Snapshot:
         shown = [f.monitor.index for f in self.frames if f.monitor is not None]
         raise ValueError(f"écran {screen} absent des captures (envoyés : {shown})")
 
-    def thumbs(self, size: int = 64) -> list[np.ndarray]:
+    def thumbs(self, size: int = 96) -> list[np.ndarray]:
         return [f.thumb(size) for f in self.frames]
+
+    def thumb_stack(self, size: int = 96) -> np.ndarray:
+        """Miniatures de toutes les captures, empilées : (n, size, size)."""
+        return np.stack(self.thumbs(size))
 
 
 def screen_change(before: list[np.ndarray], after: list[np.ndarray]) -> float:
@@ -191,23 +200,26 @@ class ScreenCapture:
         chosen = select_monitors(self.spec, self.monitors, act, self.max_screens)
         return self._grab(chosen, act)
 
-    def wait_until_settled(self, before: Snapshot, timeout_s: float, threshold: float = 1.5,
-                           stop_event=None) -> Snapshot:
-        """Attend que l'écran change puis se stabilise (fin d'animation / de chargement)."""
+    def _thumb_one(self, m: Monitor, size: int) -> np.ndarray:
+        arr = self._camera(m).grab()
+        if arr is None:                  # écran inchangé depuis la dernière capture
+            arr = self._last.get(m.index)
+            if arr is None:
+                raise RuntimeError(f"capture impossible de l'{m.label().lower()}")
+        self._last[m.index] = arr
+        return gray_thumb(Image.fromarray(arr), size)
+
+    def reference(self, before: Snapshot, size: int = 96) -> np.ndarray:
+        """Miniatures des écrans de `before`, prises maintenant (juste avant d'agir)."""
         chosen = [f.monitor for f in before.frames if f.monitor is not None]
-        deadline = time.perf_counter() + timeout_s
-        prev = before.thumbs()
-        snap = before
-        stable = 0
-        while time.perf_counter() < deadline:
-            if stop_event is not None and stop_event.wait(0.08):
-                break
-            if stop_event is None:
-                time.sleep(0.08)
-            snap = self._grab(chosen, before.active)
-            cur = snap.thumbs()
-            stable = stable + 1 if screen_change(prev, cur) < threshold else 0
-            if stable >= 2:
-                break
-            prev = cur
-        return snap
+        return np.stack([self._thumb_one(m, size) for m in chosen])
+
+    def settle(self, before: Snapshot, ref: np.ndarray, params: SettleParams,
+               stop_event=None) -> SettleResult:
+        """Attend que l'écran réagisse à l'action puis se stabilise (voir settle.py)."""
+        import threading
+
+        stop = stop_event or threading.Event()
+        return wait_for_settle(lambda: self.reference(before, params.size),
+                               before.thumb_stack(params.size), ref, params,
+                               stop.wait, time.perf_counter)

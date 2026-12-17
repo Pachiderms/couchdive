@@ -26,6 +26,8 @@ perception:
   jpeg_quality: 85
   use_uia: true # ajoute la liste des éléments cliquables (arbre d'accessibilité)
   uia_max_elements: 80
+  list_windows: true # liste des fenêtres ouvertes envoyée au modèle (action window)
+  max_windows: 15
 
 voice:
   enabled: true
@@ -45,7 +47,16 @@ voice:
 agent:
   max_steps: 25
   history_steps: 6 # nb d'étapes passées gardées dans le prompt (texte seulement)
-  settle_timeout_s: 1.5 # attente max que l'écran se stabilise après une action
+  # Après chaque action : attendre que l'écran réagisse puis se stabilise (vidéo,
+  # fenêtre qui s'ouvre…) avant la capture suivante. Les zones déjà animées avant
+  # l'action (vidéo en lecture) sont ignorées. Mesure : settle_s dans logs/steps.csv.
+  settle_timeout_s: 2.5 # attente max (écran qui bouge sans arrêt)
+  settle_min_s: 0.3 # délai minimal après l'action
+  settle_change_wait_s: 0.6 # écran encore identique : attente que l'appli réagisse
+  settle_poll_s: 0.1 # intervalle entre deux comparaisons
+  settle_stable_polls: 2 # comparaisons calmes d'affilée = écran stable
+  auto_double_click: true # « ouvrir » un fichier de l'Explorateur par un clic simple -> double-clic
+  toggle_guard: true # même clic juste après un changement (lecture/pause) : redemande une fois
   mouse_move_duration_s: 0.12
   zoom: false # 2e passage sur un recadrage (+1 appel) ; n'a pas aidé au calibrage du 17/12
   zoom_crop_px: 768 # largeur du recadrage (pixels de l'écran) ; plus petit = plus agrandi
@@ -81,7 +92,8 @@ overlay:
   enabled: true
 
 metrics:
-  csv_path: logs/steps.csv
+  csv_path: logs/steps.csv # une ligne par étape (latences, résultat observé)
+  tasks_csv_path: logs/tasks.csv # une ligne par tâche (issue : taux de réussite)
 
 debug:
   save_clicks: false # true : logs/debug/<date>-click.png avec les points visés

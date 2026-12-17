@@ -16,7 +16,7 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet("help", "sync", "test", "run", "run-voice", "run-no-overlay",
-                 "mic", "monitors", "calibrate", "eval-intent", "server", "vram", "clean")]
+                 "mic", "monitors", "calibrate", "eval-intent", "stats", "server", "vram", "clean")]
     [string]$Task = "help",
     [string]$Config = "config.yaml",
     [string]$LlamaDir = "~/llama.cpp",          # chemin dans WSL2
@@ -58,6 +58,7 @@ switch ($Task) {
         Write-Host "  monitors        Liste les écrans (numéros, tailles, positions, échelles)"
         Write-Host "  calibrate       Précision des clics (mire) ; -Screen, -Zoom, -Models url,mode,..."
         Write-Host "  eval-intent     Répondre ou agir : 40 phrases ; -Model : avec le serveur"
+        Write-Host "  stats           Taux de réussite et latences (logs/tasks.csv, logs/steps.csv)"
         Write-Host "  server          Lance llama-server dans WSL2 (port $Port)"
         Write-Host "  vram            Affiche l'occupation de la VRAM"
         Write-Host "  clean           Supprime .venv, caches et journaux"
@@ -73,6 +74,7 @@ switch ($Task) {
         Invoke-Checked "uv" $micArgs
     }
     "monitors"       { Invoke-Checked "uv" @("run", "python", "-m", "couchdive.perception.monitors") }
+    "stats"          { Invoke-Checked "uv" @("run", "python", "-m", "couchdive.utils.stats", "--config", $Config) }
     "calibrate" {
         $calArgs = @("run", "python", "-m", "couchdive.calibrate", "--config", $Config)
         if ($Screen) { $calArgs += "--screen" }
