@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class ModelCfg(BaseModel):
@@ -88,6 +88,17 @@ class SafetyCfg(BaseModel):
 
 class OverlayCfg(BaseModel):
     enabled: bool = True
+    # Panneau de statut (réponse de l'agent) : s'ajuste au texte, en pixels logiques.
+    status_font_pt: float = 11
+    status_min_width: float = 420
+    status_min_height: float = 34
+    status_max_width_ratio: float = Field(0.6, gt=0, le=1)    # part de l'écran du panneau
+    status_max_height_ratio: float = Field(0.4, gt=0, le=1)
+    status_padding: float = 8
+    status_bottom_margin: float = 36
+    status_overflow: Literal["scroll", "ellipsis"] = "scroll"  # au-delà du maximum
+    status_scroll_speed: float = 40      # pixels logiques par seconde
+    status_scroll_pause_s: float = 1.5   # pause en haut et en bas du texte
 
 
 class DebugCfg(BaseModel):

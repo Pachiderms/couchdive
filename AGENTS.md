@@ -64,6 +64,7 @@ src/couchdive/
   voice/mic.py          diagnostic du micro (tasks.ps1 mic)
   voice/tts.py          synthèse vocale (pyttsx3 ou kokoro)
   ui/overlay.py         calques transparents PyQt6, un par écran
+  ui/layout.py          panneau de statut ajusté au texte : taille, défilement, « … » (pur)
   ui/null_bridge.py     remplaçant sans Qt (--no-overlay)
   utils/metrics.py      journaux CSV : étapes (logs/steps.csv), tâches (logs/tasks.csv)
   utils/stats.py        taux de réussite et latences (tasks.ps1 stats)
