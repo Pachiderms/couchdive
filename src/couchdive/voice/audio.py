@@ -115,3 +115,71 @@ def is_cuda_load_error(err: BaseException) -> bool:
     text = str(err).lower()
     return any(k in text for k in ("cublas", "cudnn", "cuda", "libcudart", "cudart",
                                    "no cuda", "gpu"))
+
+
+def frame_dbfs(frame: bytes | np.ndarray) -> float:
+    """Niveau RMS d'une trame int16 (octets ou tableau) en dBFS."""
+    a = np.frombuffer(frame, dtype=np.int16) if isinstance(frame, (bytes, bytearray)) \
+        else np.asarray(frame, dtype=np.int16)
+    return levels_dbfs(a)[0]
+
+
+class NoiseFloor:
+    """Estimation du bruit de fond (dBFS), trame par trame, hors parole.
+
+    Descend vite (une pièce qui se calme) et remonte lentement (un bruit qui
+    s'installe) : une phrase isolée ne fait pas monter le seuil. Bornée entre
+    `low` et `high` pour qu'un silence numérique ou un vacarme ne le fige pas.
+    """
+
+    def __init__(self, initial: float = -70.0, down: float = 0.2, up: float = 0.005,
+                 low: float = -90.0, high: float = -35.0):
+        self.value = initial
+        self.down, self.up, self.low, self.high = down, up, low, high
+
+    def update(self, level_dbfs: float) -> float:
+        lvl = max(self.low, min(self.high, level_dbfs if math.isfinite(level_dbfs) else self.low))
+        rate = self.down if lvl < self.value else self.up
+        self.value += rate * (lvl - self.value)
+        return self.value
+
+
+def speech_gate(level_dbfs: float, floor_dbfs: float, snr_db: float,
+                min_dbfs: float) -> bool:
+    """Vrai si une trame est assez forte pour être de la parole.
+
+    webrtcvad seul prend volontiers un bruit faible pour de la voix : la trame
+    doit aussi dépasser le bruit de fond de `snr_db` **et** le plancher absolu
+    `min_dbfs` (voix réelle du micro, voir `tasks.ps1 mic`).
+    """
+    return level_dbfs >= max(floor_dbfs + snr_db, min_dbfs)
+
+
+def normalize_peak(audio: np.ndarray, target_dbfs: float = -3.0,
+                   max_gain_db: float = 30.0) -> tuple[np.ndarray, float]:
+    """Amplifie un signal float32 (-1..1) pour que son pic atteigne `target_dbfs`.
+
+    Gain plafonné à `max_gain_db` (on n'amplifie pas un silence jusqu'au bruit)
+    et jamais négatif. Renvoie (signal, gain appliqué en dB).
+    """
+    a = np.asarray(audio, dtype=np.float32)
+    peak = float(np.max(np.abs(a))) if a.size else 0.0
+    if peak <= 0:
+        return a, 0.0
+    gain_db = min(max_gain_db, max(0.0, target_dbfs - 20 * math.log10(peak)))
+    if gain_db <= 0:
+        return a, 0.0
+    return np.clip(a * (10 ** (gain_db / 20)), -1.0, 1.0).astype(np.float32), gain_db
+
+
+def suggest_min_speech_dbfs(frame_levels: list[float], floor_dbfs: float) -> float | None:
+    """Plancher conseillé pour `voice.min_speech_dbfs` d'après un enregistrement parlé.
+
+    Médiane des trames nettement au-dessus du bruit (la voix), moins 12 dB,
+    sans descendre sous bruit + 10 dB. None s'il n'y a pas assez de voix.
+    """
+    voiced = sorted(v for v in frame_levels if math.isfinite(v) and v > floor_dbfs + 10)
+    if len(voiced) < 10:
+        return None
+    median = voiced[len(voiced) // 2]
+    return round(max(median - 12.0, floor_dbfs + 10.0))

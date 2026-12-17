@@ -59,9 +59,13 @@ src/couchdive/
   control/safety.py     confirmations, listes blanche/noire
   control/windows.py    fenêtres : liste numérotée, choix par titre, fermer/réduire/agrandir (Win32)
   control/stop.py       arrêt d'urgence : double Échap, Ctrl+C, arrêt forcé
-  voice/stt.py          micro → VAD → faster-whisper
-  voice/audio.py        choix du micro, rééchantillonnage, niveaux (pur)
-  voice/mic.py          diagnostic du micro (tasks.ps1 mic)
+  voice/stt.py          micro → détection de parole (VAD + bruit de fond) → Whisper
+  voice/whisper.py      Transcriber : essai CUDA au démarrage, normalisation, corrections
+  voice/cuda_dll.py     cuBLAS des roues nvidia rendu trouvable sous Windows
+  voice/text.py         prompt de vocabulaire, corrections, phrases inventées, WER (pur)
+  voice/audio.py        choix du micro, rééchantillonnage, niveaux, bruit de fond (pur)
+  voice/mic.py          diagnostic du micro + seuil conseillé (tasks.ps1 mic)
+  voice/stt_test.py     banc small / medium / large-v3-turbo (tasks.ps1 stt-test)
   voice/tts.py          synthèse vocale (pyttsx3 ou kokoro)
   ui/overlay.py         calques transparents PyQt6, un par écran
   ui/layout.py          panneau de statut ajusté au texte : taille, défilement, « … » (pur)
@@ -73,6 +77,7 @@ config.yaml             réglages (modèle, perception, voix, sécurité…)
 docs/VRAM_BUDGET.md     budget VRAM détaillé et leviers
 docs/PRECISION.md       chaîne des coordonnées, calibrage, modèles de grounding
 docs/FIABILITE.md       stabilité après action, double-clic, actions fenêtre, banc de validation
+docs/VOIX.md            cuBLAS, qualité de transcription, faux déclenchements, banc stt-test
 scripts/                start_llama_server.ps1, check_vram.py
 tests/                  tests pytest (sans matériel)
 ```
@@ -96,6 +101,7 @@ python scripts/check_vram.py [--watch]
 .\tasks.ps1 calibrate              # précision des clics (mire ; -Screen : vrai écran)
 .\tasks.ps1 eval-intent -Model     # répondre ou agir : 40 phrases contre le serveur
 .\tasks.ps1 stats                  # taux de réussite (logs/tasks.csv) et latences
+.\tasks.ps1 stt-test               # reconnaissance vocale : modèles Whisper sur tes phrases
 ```
 
 ## Testé ou non testé : toujours le dire
@@ -181,10 +187,16 @@ pouvoir se mesurer :
   thread de l'agent (COM en MTA, Qt garde le STA du thread principal).
   `set_dpi_awareness()` fixe Per-Monitor V2, le même mode que Qt 6.
 - **Voix** : le micro est ouvert à sa fréquence native puis rééchantillonné à 16 kHz
-  (`voice/audio.py`, testable sans carte son). Whisper se replie sur le CPU si CUDA
-  échoue (DLL cuBLAS/cuDNN), au chargement ou à la première transcription. Une
-  erreur dans `VoiceListener` doit être journalisée (`[voix]`), jamais avalée.
-  Diagnostic : `tasks.ps1 mic` / `make mic`.
+  (`voice/audio.py`, testable sans carte son). Whisper passe par `voice/whisper.py`
+  (`Transcriber`) : cuBLAS vient de la roue `nvidia-cublas-cu12` (extra `cuda`,
+  `tasks.ps1 sync`, NVIDIA non libre donc facultative) rendue trouvable par
+  `voice/cuda_dll.py` ; une transcription d'essai au démarrage fixe l'appareil, repli
+  CPU avec message clair. Une trame n'est de la parole que si webrtcvad le dit ET si
+  elle dépasse le bruit de fond (`snr_db`) et `min_speech_dbfs`. Micro ignoré pendant
+  la synthèse vocale et `tts_tail_ms` après. Prompt de vocabulaire et corrections
+  (`voice.vocabulary`, `voice/text.py`) : mesure tout changement avec
+  `tasks.ps1 stt-test` (`docs/VOIX.md`). Une erreur dans `VoiceListener` doit être
+  journalisée (`[voix]`), jamais avalée. Diagnostic : `tasks.ps1 mic` / `make mic`.
 - **Attente après une action** : `perception/settle.py` compare des miniatures
   (référence prise juste avant l'action, zones déjà animées ignorées) et décrit
   le résultat observé dans l'historique. Ne recapture jamais sans cette attente :

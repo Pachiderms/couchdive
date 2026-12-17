@@ -148,7 +148,7 @@ Sous Windows (PowerShell, rien à installer) :
 
 ```powershell
 .\tasks.ps1              # liste des tâches
-.\tasks.ps1 sync         # uv sync
+.\tasks.ps1 sync         # uv sync (+ cuBLAS pour Whisper sur GPU)
 .\tasks.ps1 server       # llama-server dans WSL2 (~/llama.cpp, Qwen3-VL-8B, port 8080)
 .\tasks.ps1 run          # agent sans voix ; run-voice : avec voix et overlay
 .\tasks.ps1 test
@@ -159,7 +159,11 @@ avec leur numéro, enregistre 5 s, affiche le niveau et dit si c'est silencieux.
 Essaie un autre micro avec `.\tasks.ps1 mic -Device 1`, puis mets le bon numéro (ou
 une partie du nom) dans `voice.input_device` de `config.yaml`. En mode voix, les
 lignes `[voix]` montrent le micro utilisé, le niveau, la parole détectée et le texte
-compris.
+compris. `mic` conseille aussi le seuil `voice.min_speech_dbfs` pour ton micro.
+
+**L'agent comprend mal ?** `.\tasks.ps1 stt-test` enregistre 14 phrases types puis
+compare small, medium et large-v3-turbo (texte, latence, mots corrects, VRAM).
+`cublas64_12.dll` introuvable : relance `.\tasks.ps1 sync`. Détails : `docs/VOIX.md`.
 
 **Plusieurs écrans ?** `.\tasks.ps1 monitors` liste les écrans avec leur numéro,
 leur taille, leur position et leur échelle. Par défaut, l'agent ne regarde que

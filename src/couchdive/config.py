@@ -44,19 +44,41 @@ class PerceptionCfg(BaseModel):
         return v
 
 
+DEFAULT_VOCABULARY = (
+    "Explorateur de fichiers", "Téléchargements", "Documents", "Bureau", "Images",
+    "Musique", "Vidéos", "Bloc-notes", "Paramètres", "Chrome", "Firefox", "Edge",
+    "Spotify", "YouTube", "Discord", "onglet", "fenêtre", "dossier", "fichier",
+    "double-clic", "Allez", "oui", "non", "stop",
+)
+DEFAULT_ALIASES = {"allait": "Allez", "allé": "Allez", "allée": "Allez"}
+
+
 class VoiceCfg(BaseModel):
     enabled: bool = True
     whisper_model: str = "small"
     whisper_device: str = "cuda"
-    whisper_compute_type: str = "int8"
+    whisper_compute_type: str = "int8_float16"   # CPU : int8 d'office
+    whisper_warmup: bool = True    # essai au démarrage : GPU utilisable ou repli CPU tout de suite
     language: str = "fr"
+    beam_size: int = 5
+    # Vocabulaire de l'agent : prompt de Whisper (orthographe) et corrections légères
+    vocabulary: list[str] = Field(default_factory=lambda: list(DEFAULT_VOCABULARY))
+    use_prompt: bool = True
+    corrections: bool = True
+    aliases: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_ALIASES))
+    normalize: bool = True         # amplifie la phrase (pic à -3 dBFS) avant Whisper
+    max_gain_db: float = 30.0
     vad_aggressiveness: int = 2
     silence_ms: int = 600
-    speech_start_ms: int = 90
-    min_speech_ms: int = 250
+    speech_start_ms: int = 120
+    min_speech_ms: int = 300
+    # Détection de parole : webrtcvad ET trame assez forte (bruit de fond adaptatif)
+    snr_db: float = 12.0           # écart minimal au bruit de fond
+    min_speech_dbfs: float = -52.0  # plancher absolu de la voix (voir tasks.ps1 mic)
+    tts_tail_ms: int = 400         # micro encore ignoré après la fin de la synthèse vocale
     input_device: int | str | None = None
     input_samplerate: int | None = None
-    level_log_s: float = 3.0
+    level_log_s: float = 10.0
     tts_engine: Literal["pyttsx3", "kokoro"] = "pyttsx3"
 
 

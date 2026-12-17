@@ -1,12 +1,15 @@
-"""Écoute micro en continu : VAD (webrtcvad) + transcription (faster-whisper).
+"""Écoute micro en continu : détection de parole + transcription (faster-whisper).
 
 - `speech_started` est levé dès que l'utilisateur commence à parler : l'agent
   peut s'arrêter avant même la fin de la phrase (interruption à la Skydive).
 - Chaque phrase transcrite est poussée dans `out_queue`.
-- Le micro est ignoré pendant que la synthèse vocale parle (`mute_event`).
-- Le micro est ouvert à **sa** fréquence native puis rééchantillonné à 16 kHz :
-  beaucoup de micros sous Windows refusent d'ouvrir directement en 16 kHz.
-- Whisper : si CUDA échoue (DLL cuBLAS/cuDNN absentes…), repli sur le CPU.
+- Une trame compte comme parole si webrtcvad le dit **et** si elle dépasse le
+  bruit de fond (estimé en continu, `NoiseFloor`) de `snr_db` et le plancher
+  `min_speech_dbfs` : un bruit faible (-60 dBFS) ne déclenche plus Whisper.
+- Le micro est ignoré pendant que la synthèse vocale parle (`mute_event`) et
+  `tts_tail_ms` après : l'agent ne s'entend pas lui-même.
+- Le micro est ouvert à **sa** fréquence native puis rééchantillonné à 16 kHz.
+- Whisper (`voice/whisper.py`) : essai CUDA au démarrage, repli CPU clair.
 - Journal `[voix]` : périphérique, niveau sonore, parole détectée, texte, erreurs.
 """
 
@@ -21,12 +24,15 @@ import numpy as np
 from couchdive.voice.audio import (
     TARGET_SR,
     FrameSplitter,
-    is_cuda_load_error,
+    NoiseFloor,
+    frame_dbfs,
     levels_dbfs,
     resample_int16,
     resolve_input_device,
+    speech_gate,
     to_mono_int16,
 )
+from couchdive.voice.whisper import SttOptions, Transcriber
 
 FRAME_MS = 30
 FRAME_SAMPLES = TARGET_SR * FRAME_MS // 1000      # 480 échantillons à 16 kHz
@@ -43,16 +49,21 @@ class VoiceListener(threading.Thread):
         mute_event: threading.Event,
         model_size: str = "small",
         device: str = "cuda",
-        compute_type: str = "int8",
+        compute_type: str = "int8_float16",
         language: str = "fr",
         vad_aggressiveness: int = 2,
         silence_ms: int = 600,
         input_device: int | str | None = None,
         input_samplerate: int | None = None,
-        speech_start_ms: int = 90,
-        min_speech_ms: int = 250,
-        level_log_s: float = 3.0,
+        speech_start_ms: int = 120,
+        min_speech_ms: int = 300,
+        level_log_s: float = 10.0,
         stop_event: threading.Event | None = None,
+        options: SttOptions | None = None,
+        snr_db: float = 12.0,
+        min_speech_dbfs: float = -52.0,
+        tts_tail_ms: int = 400,
+        warmup: bool = True,
     ):
         super().__init__(daemon=True, name="VoiceListener")
         import webrtcvad
@@ -62,54 +73,33 @@ class VoiceListener(threading.Thread):
         self.stop_event = stop_event or threading.Event()
         self.speech_started = threading.Event()
         self.vad = webrtcvad.Vad(vad_aggressiveness)
-        self.language = language
         self.silence_frames = max(1, silence_ms // FRAME_MS)
         self.start_frames = max(1, speech_start_ms // FRAME_MS)
         self.min_speech_frames = max(1, min_speech_ms // FRAME_MS)
         self.input_device = input_device
         self.input_samplerate = input_samplerate
         self.level_log_s = level_log_s
-        self.model_size, self.compute_type = model_size, compute_type
+        self.snr_db, self.min_speech_dbfs = snr_db, min_speech_dbfs
+        self.tts_tail_s = tts_tail_ms / 1000
+        self.noise = NoiseFloor()
         self._audio: queue.Queue[np.ndarray] = queue.Queue()
-        self.whisper = self._load_whisper(device, compute_type)
+        opts = options or SttOptions(language=language)
+        self.stt = Transcriber(model_size, device, compute_type, opts, warmup=warmup, log=log)
 
-    # --- Whisper ----------------------------------------------------------------
-    def _load_whisper(self, device: str, compute_type: str):
-        from faster_whisper import WhisperModel
+    @classmethod
+    def from_config(cls, v, out_queue, mute_event, stop_event) -> "VoiceListener":
+        return cls(out_queue, mute_event, v.whisper_model, v.whisper_device,
+                   v.whisper_compute_type, v.language, v.vad_aggressiveness, v.silence_ms,
+                   input_device=v.input_device, input_samplerate=v.input_samplerate,
+                   speech_start_ms=v.speech_start_ms, min_speech_ms=v.min_speech_ms,
+                   level_log_s=v.level_log_s, stop_event=stop_event,
+                   options=SttOptions.from_cfg(v), snr_db=v.snr_db,
+                   min_speech_dbfs=v.min_speech_dbfs, tts_tail_ms=v.tts_tail_ms,
+                   warmup=v.whisper_warmup)
 
-        log(f"chargement de Whisper « {self.model_size} » sur {device}…")
-        try:
-            model = WhisperModel(self.model_size, device=device, compute_type=compute_type)
-            self.whisper_device = device
-        except Exception as e:
-            if device == "cpu":
-                raise
-            log(f"Whisper n'a pas pu démarrer sur {device} ({e}). Repli sur le CPU.")
-            model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
-            self.whisper_device = "cpu"
-        log(f"Whisper prêt ({self.whisper_device}).")
-        return model
-
-    def _transcribe(self, pcm: bytes) -> str:
-        audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-
-        def run() -> str:
-            segments, _ = self.whisper.transcribe(
-                audio, language=self.language, beam_size=1, vad_filter=False,
-                condition_on_previous_text=False,
-            )
-            return " ".join(s.text.strip() for s in segments).strip()
-
-        try:
-            return run()
-        except Exception as e:
-            # Sous Windows, les DLL CUDA manquantes n'apparaissent souvent qu'à la
-            # première transcription : on bascule sur le CPU et on réessaie une fois.
-            if self.whisper_device != "cpu" and is_cuda_load_error(e):
-                log(f"erreur CUDA pendant la transcription ({e}). Repli sur le CPU.")
-                self.whisper = self._load_whisper("cpu", "int8")
-                return run()
-            raise
+    @property
+    def whisper_device(self) -> str:
+        return self.stt.device
 
     # --- micro ------------------------------------------------------------------
     def _callback(self, indata, frames, time_info, status):
@@ -125,6 +115,24 @@ class VoiceListener(threading.Thread):
             # Sans ça, une erreur dans ce thread passerait inaperçue : l'agent
             # semblerait simplement « ne pas entendre ».
             log(f"ERREUR, la voix est désactivée : {type(e).__name__}: {e}")
+
+    def is_speech(self, frame: bytes) -> bool:
+        """webrtcvad ET niveau au-dessus du bruit de fond et du plancher."""
+        level = frame_dbfs(frame)
+        if not speech_gate(level, self.noise.value, self.snr_db, self.min_speech_dbfs):
+            return False
+        return self.vad.is_speech(frame, TARGET_SR)
+
+    def _finish(self, buf: bytearray) -> None:
+        res = self.stt.transcribe(bytes(buf))
+        if res.text:
+            fixed = f" (entendu « {res.raw} »)" if res.text != res.raw else ""
+            log(f"compris ({res.seconds:.1f} s) : « {res.text} »{fixed}")
+            self.out_queue.put(res.text)
+        elif res.dropped == "vide":
+            log(f"rien de compréhensible ({res.seconds:.1f} s).")
+        else:
+            log(f"ignoré : {res.dropped} (« {res.raw} »).")
 
     def _run(self) -> None:
         import sounddevice as sd
@@ -145,6 +153,13 @@ class VoiceListener(threading.Thread):
         last_level = time.perf_counter()
         level_chunk: list[np.ndarray] = []
         blocksize = max(1, src_sr * FRAME_MS // 1000)
+        deaf_until = 0.0
+
+        def reset() -> None:
+            nonlocal in_speech, silent, voiced, speech_frames
+            buf.clear()
+            in_speech, silent, voiced, speech_frames = False, 0, 0, 0
+            self.speech_started.clear()
 
         with sd.RawInputStream(device=dev, samplerate=src_sr, blocksize=blocksize,
                                channels=1, dtype="int16", callback=self._callback):
@@ -154,10 +169,20 @@ class VoiceListener(threading.Thread):
                     block = self._audio.get(timeout=0.5)
                 except queue.Empty:
                     if self.mute_event.is_set():
+                        deaf_until = time.perf_counter() + self.tts_tail_s
                         continue
                     if time.perf_counter() - last_level > max(self.level_log_s, 5):
                         log("aucun son reçu du micro depuis plusieurs secondes.")
                         last_level = time.perf_counter()
+                    continue
+                # Synthèse vocale en cours ou juste finie : on jette ce que le micro
+                # entend (la voix de l'agent, l'écho de la pièce).
+                now = time.perf_counter()
+                if self.mute_event.is_set():
+                    deaf_until = now + self.tts_tail_s
+                if now < deaf_until:
+                    if buf or in_speech:
+                        reset()
                     continue
                 if self._status:
                     log(f"état du flux audio : {self._status}")
@@ -166,16 +191,19 @@ class VoiceListener(threading.Thread):
 
                 if self.level_log_s > 0:
                     level_chunk.append(samples)
-                    if time.perf_counter() - last_level >= self.level_log_s:
+                    if now - last_level >= self.level_log_s:
                         rms, peak = levels_dbfs(np.concatenate(level_chunk))
-                        log(f"niveau : moyen {rms:.0f} dBFS, pic {peak:.0f} dBFS"
-                            + ("  (très faible : micro coupé ou mauvais micro ?)"
-                               if peak < -50 else ""))
+                        log(f"niveau : moyen {rms:.0f} dBFS, pic {peak:.0f} dBFS, "
+                            f"bruit de fond {self.noise.value:.0f} dBFS"
+                            + ("  (silence total : micro coupé ou mauvais micro ?)"
+                               if peak < -80 else ""))
                         level_chunk.clear()
-                        last_level = time.perf_counter()
+                        last_level = now
 
                 for frame in splitter.push(samples):
-                    is_speech = self.vad.is_speech(frame, TARGET_SR)
+                    is_speech = self.is_speech(frame)
+                    if not in_speech and not is_speech:
+                        self.noise.update(frame_dbfs(frame))
                     if is_speech:
                         voiced += 1
                         silent = 0
@@ -191,19 +219,10 @@ class VoiceListener(threading.Thread):
                         speech_frames += 1 if is_speech else 0
                     if in_speech and silent >= self.silence_frames:
                         if speech_frames >= self.min_speech_frames:
-                            t0 = time.perf_counter()
-                            text = self._transcribe(bytes(buf))
-                            dt = time.perf_counter() - t0
-                            if len(text) > 1:
-                                log(f"compris ({dt:.1f} s) : « {text} »")
-                                self.out_queue.put(text)
-                            else:
-                                log(f"rien de compréhensible ({dt:.1f} s).")
+                            self._finish(buf)
                         else:
                             log("son trop court, ignoré.")
-                        buf.clear()
-                        in_speech, speech_frames = False, 0
-                        self.speech_started.clear()
+                        reset()
                     elif not in_speech and not voiced:
                         buf.clear()
                         speech_frames = 0
