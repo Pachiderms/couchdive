@@ -46,7 +46,7 @@ agent:
   history_steps: 6 # nb d'étapes passées gardées dans le prompt (texte seulement)
   settle_timeout_s: 1.5 # attente max que l'écran se stabilise après une action
   mouse_move_duration_s: 0.12
-  zoom: true # clic par coordonnées : 2e passage sur un recadrage (+1 appel au modèle)
+  zoom: false # clic par coordonnées : 2e passage sur un recadrage (+1 appel au modèle)
   zoom_crop_px: 768 # largeur du recadrage (pixels de l'écran) ; plus petit = plus agrandi
   snap_to_uia: true # clique au centre du bouton (arbre d'accessibilité) sous le point visé
   snap_radius_px: 12
