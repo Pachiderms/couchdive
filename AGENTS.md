@@ -229,6 +229,12 @@ pouvoir se mesurer :
   `WindowManager.mark_own_console()` (au démarrage) titre la console `AGENT_TITLE` et
   relève la fenêtre du premier plan. Une frappe (sauf raccourci avec Win) tant que le
   terminal reste devant, ou un clic sur lui, n'est jamais exécuté (`terminal_agent`).
+  Parents retenus comme l'agent : seulement les lanceurs et consoles en remontant
+  (`agent_ancestors`) ; explorer.exe, parent de PowerShell lancé du menu Démarrer,
+  faisait disparaître toutes les fenêtres de l'Explorateur de la liste.
+- **Réponse contredite** : une réponse qui dit une application ouverte alors qu'elle
+  n'est pas dans la liste des fenêtres est refusée (`claims_absent_window`,
+  `contradiction`). Fin « je tourne en rond » : le dernier blocage est dit.
 - **État affirmé sans preuve** (« on est dans Téléchargements », « déjà en pause ») :
   la capture est réduite (2560 px -> 1280) et ne montre qu'un écran. Le prompt reçoit
   d'abord l'« état lu par Windows » (`prompts.state_text` : fenêtre au premier plan et

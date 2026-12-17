@@ -212,3 +212,50 @@ def test_enregistrement_et_rejeu(tmp_path):
     assert url == msgs[1]["content"][1]["image_url"]["url"]       # image identique
     assert data["response_format"] == {"type": "json_schema"} and data["goal"] == "ouvre"
     assert "Objectif : ouvre" in user_text(data)
+
+
+# --- dossiers et Explorateur (17/12, après la PR 28) -----------------------------------
+
+def test_parents_de_l_agent_sans_l_explorateur():
+    from couchdive.control.windows import agent_ancestors
+
+    # PowerShell lancé du menu Démarrer : son parent est explorer.exe, qui ne doit pas
+    # être pris pour l'agent (toutes les fenêtres de l'Explorateur disparaissaient).
+    chain = [(10, "uv.exe"), (11, "powershell.exe"), (12, "explorer.exe"), (13, "winlogon.exe")]
+    assert agent_ancestors(chain) == {10, 11}
+    assert agent_ancestors([(5, "explorer.exe"), (6, "uv.exe")]) == set()
+    assert agent_ancestors([(7, "WindowsTerminal.exe")]) == {7}
+
+
+def test_reponse_contredite_par_la_liste_des_fenetres():
+    from couchdive.agent.loop import claims_absent_window
+
+    ws = number([WinInfo(4, "Vidéo - YouTube", "firefox.exe", active=True)])
+    assert "explorer.exe" in claims_absent_window(
+        "L'explorateur de fichiers est déjà ouvert et au premier plan.", ws)
+    assert claims_absent_window("L'explorateur est ouvert.",
+                                ws + [WinInfo(5, "Accueil", "explorer.exe")]) == ""
+    assert claims_absent_window("C'est fait.", ws) == ""
+
+
+def test_deja_ouvert_faux_redemande():
+    """Cas réel : Firefox au premier plan, aucun Explorateur ; « L'Explorateur est déjà
+    ouvert » est refusé avec la contradiction."""
+    ws = number([WinInfo(4, "Vidéo - YouTube", "firefox.exe", active=True)])
+    model = Model(("déjà", {"type": "say", "text": "L'explorateur de fichiers est déjà ouvert "
+                                                   "et au premier plan."}),
+                  ("ouvrir", {"type": "hotkey", "keys": ["win", "e"]}),
+                  ("ok", {"type": "done", "summary": "Ouvert."}))
+    a, ex, met = agent(model, windows=_Wins(ws))
+    assert a.run_task("va dans les téléchargements") == "Ouvert."
+    assert "aucune fenêtre explorer.exe" in model.texts[1]
+    assert [r["action"] for r in met.rows][0] == "contradiction"
+
+
+def test_message_de_boucle_avec_le_blocage():
+    from couchdive.agent.loop import loop_message
+
+    h = ["0: non exécuté : le terminal de l'agent est au premier plan : les touches "
+         "n'ont pas été envoyées. Mets d'abord la bonne fenêtre au premier plan"]
+    assert "Bloqué : le terminal de l'agent est au premier plan" in loop_message(h)
+    assert loop_message(["0: ok"]).endswith("préciser ?")

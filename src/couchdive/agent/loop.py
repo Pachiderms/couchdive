@@ -21,7 +21,8 @@ import uuid
 from dataclasses import dataclass
 
 from couchdive.agent.actions import (
-    Click, DoubleClick, Done, Hotkey, MediaAction, ParseError, Point, Say, Step, WindowAction,
+    Click, DoubleClick, Done, Hotkey, MediaAction, ParseError, Point, Say, Step,
+    WindowAction,
     parse_step,
 )
 from couchdive.agent.intent import (
@@ -48,6 +49,44 @@ MAX_TOGGLE_RETRIES = 1    # même clic juste après un changement visible : rede
 MAX_NOEFFECT_RETRIES = 1  # même clic juste après un clic sans effet : redemandes
 MAX_UNPROVEN_DONE = 1     # ordre déclaré « déjà fait » sans aucune action : redemandes
 MAX_MISMATCH_RETRIES = 2  # point qui tombe sur un autre élément que la cible annoncée
+MAX_CONTRADICTIONS = 2    # réponse contredite par la liste des fenêtres : redemandes
+
+# Applications citées dans une réponse -> processus attendu dans la liste des fenêtres
+APP_PROCESSES = {
+    "explorateur": "explorer.exe", "firefox": "firefox.exe", "chrome": "chrome.exe",
+    "edge": "msedge.exe", "bloc-notes": "notepad.exe", "bloc notes": "notepad.exe",
+    "word": "winword.exe", "excel": "excel.exe", "spotify": "spotify.exe",
+    "paint": "mspaint.exe", "calculatrice": "calculatorapp.exe",
+}
+OPEN_CLAIMS = ("deja ouvert", "est ouvert", "au premier plan", "deja affiche", "on se trouve",
+               "on est dans", "est affiche", "deja lance")
+
+
+def loop_message(history: list[str]) -> str:
+    """Fin « je tourne en rond », avec le dernier blocage s'il y en a un (constaté le
+    17/12 : trois fins de ce genre sans savoir pourquoi)."""
+    msg = "Je tourne en rond : j'arrête cette tâche."
+    for line in reversed(history[-3:]):
+        for mark in ("non exécuté : ", "impossible : ", "échec de l'action (", "non accepté : "):
+            if mark in line:
+                why = line.split(mark, 1)[1].split(". ")[0].rstrip(".)")
+                return f"{msg} Bloqué : {why[:120]}."
+    return msg + " Peux-tu reformuler ou préciser ?"
+
+
+def claims_absent_window(text: str, wins: list) -> str:
+    """Raison si `text` dit qu'une application est ouverte alors que la liste des
+    fenêtres n'en a aucune, sinon ""."""
+    t = unicodedata.normalize("NFD", (text or "").lower())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    if not any(c in t for c in OPEN_CLAIMS):
+        return ""
+    procs = {(getattr(w, "process", "") or "").lower() for w in wins}
+    for name, proc in APP_PROCESSES.items():
+        if re.search(rf"\b{re.escape(name)}", t) and proc not in procs:
+            return (f"tu dis que « {name} » est ouvert, mais la liste des fenêtres n'a aucune "
+                    f"fenêtre {proc}")
+    return ""
 # Raccourcis qui basculent un état (lecture/pause, son) : les refaire annule l'effet.
 TOGGLE_KEYS = {"space", "k", "m", "media_play_pause", "media_volume_mute"}
 
@@ -172,6 +211,7 @@ class Agent:
         toggle_retries = 0
         noeffect_retries = 0
         unproven_done = 0
+        contradiction_retries = 0
         mismatch_retries = 0
         last_unchanged = ""          # dernière action exécutée sans aucun effet visible
         last_exec: tuple[str, bool] | None = None   # (action, écran changé) de la dernière exécution
@@ -283,6 +323,22 @@ class Agent:
             # 4. Réponses sans effet sur la machine : elles terminent la tâche
             #    (réponse, question ou information pour l'utilisateur, qui répondra
             #    par une nouvelle consigne).
+            # Réponse qui contredit la liste des fenêtres (constaté le 17/12 :
+            # « l'Explorateur est déjà ouvert et au premier plan » sans aucune fenêtre
+            # explorer.exe) : refusée, avec la contradiction, quel que soit le moment.
+            if (isinstance(a, (Done, Say)) and not reply_only and self.windows is not None
+                    and contradiction_retries < MAX_CONTRADICTIONS):
+                text = a.summary if isinstance(a, Done) else a.text
+                wrong = claims_absent_window(text, wins)
+                if wrong:
+                    contradiction_retries += 1
+                    history.append(f"{i}: non accepté : {wrong}. Fais l'action demandée "
+                                   "(ouvre l'application d'abord si elle n'est pas dans la liste).")
+                    self.metrics.log(task_id=task_id, step=i, capture_s=capture_s,
+                                     uia_s=uia_s, model_s=round(model_s, 3),
+                                     action="contradiction", ok=False, media_s=media_s,
+                                     error=wrong[:200])
+                    continue
             if isinstance(a, Done):
                 # Ordre déclaré « déjà fait » sans rien avoir fait (constaté le 17/12 :
                 # « on se trouve dans Téléchargements » alors que l'Explorateur était sur
@@ -321,8 +377,7 @@ class Agent:
             repeats = repeats + 1 if key == last_action else 1
             last_action = key
             if repeats >= MAX_REPEATS:
-                return self._finish("Je tourne en rond : j'arrête cette tâche. "
-                                    "Peux-tu reformuler ou préciser ?", "loop")
+                return self._finish(loop_message(history), "loop")
 
             # Même action que celle qui vient de changer l'écran (lecture/pause, case à
             # cocher…) : la refaire l'annulerait. On redemande une fois au modèle.

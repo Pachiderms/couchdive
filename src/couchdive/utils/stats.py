@@ -39,6 +39,7 @@ NOT_EXECUTED = {
     "duplicate": "mêmes coordonnées que le clic précédent pour une autre cible",
     "done_sans_preuve": "« déjà fait » affirmé sans action ni preuve : redemandé",
     "cible_differente": "point tombé sur un autre élément que la cible annoncée",
+    "contradiction": "réponse contredite par la liste des fenêtres : redemandée",
     "terminal_agent": "touches ou clic qui seraient allés dans le terminal de l'agent",
     "toggle_guard": "même action juste après un changement (bascule) : redemandée",
     "noeffect_guard": "même clic juste après un clic sans effet : autre cible demandée",
