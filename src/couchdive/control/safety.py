@@ -6,8 +6,8 @@ import threading
 import time
 from enum import Enum
 
-from skylocal.agent.actions import Click, Hotkey, Step, TypeText
-from skylocal.perception.uia import UIElement, foreground_process_name
+from couchdive.agent.actions import Click, Hotkey, Step, TypeText
+from couchdive.perception.uia import UIElement, foreground_process_name
 
 LLKHF_INJECTED = 0x10   # drapeau Windows : touche simulée par un programme
 

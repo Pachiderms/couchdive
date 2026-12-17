@@ -230,6 +230,63 @@ wheels = [
 ]
 
 [[package]]
+name = "couchdive"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "dxcam", marker = "sys_platform == 'win32'" },
+    { name = "faster-whisper" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "nvidia-ml-py" },
+    { name = "openai" },
+    { name = "pillow" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pynput" },
+    { name = "pyqt6" },
+    { name = "pyttsx3" },
+    { name = "pywinauto", marker = "sys_platform == 'win32'" },
+    { name = "pyyaml" },
+    { name = "sounddevice" },
+    { name = "webrtcvad-wheels" },
+]
+
+[package.optional-dependencies]
+kokoro = [
+    { name = "kokoro-onnx" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dxcam", marker = "sys_platform == 'win32'", specifier = ">=0.0.5" },
+    { name = "faster-whisper", specifier = ">=1.0" },
+    { name = "kokoro-onnx", marker = "extra == 'kokoro'", specifier = ">=0.4" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "nvidia-ml-py", specifier = ">=12.0" },
+    { name = "openai", specifier = ">=1.40" },
+    { name = "pillow", specifier = ">=10.0" },
+    { name = "psutil", specifier = ">=5.9" },
+    { name = "pydantic", specifier = ">=2.7" },
+    { name = "pynput", specifier = ">=1.7" },
+    { name = "pyqt6", specifier = ">=6.6" },
+    { name = "pyttsx3", specifier = ">=2.90" },
+    { name = "pywinauto", marker = "sys_platform == 'win32'", specifier = ">=0.6.8" },
+    { name = "pyyaml", specifier = ">=6.0" },
+    { name = "sounddevice", specifier = ">=0.4" },
+    { name = "webrtcvad-wheels", specifier = ">=2.0" },
+]
+provides-extras = ["kokoro"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.0" }]
+
+[[package]]
 name = "ctranslate2"
 version = "4.9.3"
 source = { registry = "https://pypi.org/simple" }
@@ -4457,63 +4514,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/94/e7/b2c673351809dca68
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274", size = 11050, upload-time = "2024-12-04T17:35:26.475Z" },
 ]
-
-[[package]]
-name = "skylocal"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "dxcam", marker = "sys_platform == 'win32'" },
-    { name = "faster-whisper" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "nvidia-ml-py" },
-    { name = "openai" },
-    { name = "pillow" },
-    { name = "psutil" },
-    { name = "pydantic" },
-    { name = "pynput" },
-    { name = "pyqt6" },
-    { name = "pyttsx3" },
-    { name = "pywinauto", marker = "sys_platform == 'win32'" },
-    { name = "pyyaml" },
-    { name = "sounddevice" },
-    { name = "webrtcvad-wheels" },
-]
-
-[package.optional-dependencies]
-kokoro = [
-    { name = "kokoro-onnx" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dxcam", marker = "sys_platform == 'win32'", specifier = ">=0.0.5" },
-    { name = "faster-whisper", specifier = ">=1.0" },
-    { name = "kokoro-onnx", marker = "extra == 'kokoro'", specifier = ">=0.4" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "nvidia-ml-py", specifier = ">=12.0" },
-    { name = "openai", specifier = ">=1.40" },
-    { name = "pillow", specifier = ">=10.0" },
-    { name = "psutil", specifier = ">=5.9" },
-    { name = "pydantic", specifier = ">=2.7" },
-    { name = "pynput", specifier = ">=1.7" },
-    { name = "pyqt6", specifier = ">=6.6" },
-    { name = "pyttsx3", specifier = ">=2.90" },
-    { name = "pywinauto", marker = "sys_platform == 'win32'", specifier = ">=0.6.8" },
-    { name = "pyyaml", specifier = ">=6.0" },
-    { name = "sounddevice", specifier = ">=0.4" },
-    { name = "webrtcvad-wheels", specifier = ">=2.0" },
-]
-provides-extras = ["kokoro"]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8.0" }]
 
 [[package]]
 name = "sniffio"

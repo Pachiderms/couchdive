@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from skylocal.perception.screen import Frame
-from skylocal.perception.uia import UIElement, format_elements
+from couchdive.perception.screen import Frame
+from couchdive.perception.uia import UIElement, format_elements
 
 SYSTEM_PROMPT = """Tu es un agent qui pilote un ordinateur Windows à la place de l'utilisateur.
 À chaque étape tu reçois : l'objectif, l'historique des actions, une capture d'écran

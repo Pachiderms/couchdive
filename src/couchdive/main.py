@@ -50,7 +50,7 @@ def orchestrator(agent, user_inputs: queue.Queue, speaker) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="skylocal — agent local de pilotage")
+    parser = argparse.ArgumentParser(description="couchdive — agent local de pilotage")
     parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--no-voice", action="store_true")
     parser.add_argument("--no-overlay", action="store_true")
@@ -58,15 +58,15 @@ def main() -> None:
 
     set_dpi_awareness()
 
-    from skylocal.agent.loop import Agent
-    from skylocal.config import load_config
-    from skylocal.control.executor import Executor
-    from skylocal.control.safety import KillSwitch, SafetyGate
-    from skylocal.model.client import ModelClient
-    from skylocal.perception.screen import ScreenCapture
-    from skylocal.perception.uia import UIAReader
-    from skylocal.utils.metrics import Metrics
-    from skylocal.voice.tts import Speaker
+    from couchdive.agent.loop import Agent
+    from couchdive.config import load_config
+    from couchdive.control.executor import Executor
+    from couchdive.control.safety import KillSwitch, SafetyGate
+    from couchdive.model.client import ModelClient
+    from couchdive.perception.screen import ScreenCapture
+    from couchdive.perception.uia import UIAReader
+    from couchdive.utils.metrics import Metrics
+    from couchdive.voice.tts import Speaker
 
     cfg = load_config(args.config)
     if args.no_voice:
@@ -89,7 +89,7 @@ def main() -> None:
 
     listener = None
     if cfg.voice.enabled:
-        from skylocal.voice.stt import VoiceListener
+        from couchdive.voice.stt import VoiceListener
         v = cfg.voice
         listener = VoiceListener(user_inputs, mute_event, v.whisper_model, v.whisper_device,
                                  v.whisper_compute_type, v.language,
@@ -102,13 +102,13 @@ def main() -> None:
     app = None
     if cfg.overlay.enabled:
         from PyQt6.QtWidgets import QApplication
-        from skylocal.ui.overlay import Overlay, OverlayBridge
+        from couchdive.ui.overlay import Overlay, OverlayBridge
         app = QApplication(sys.argv)
         bridge = OverlayBridge()
         overlay_widget = Overlay(bridge)
         overlay_widget.show()
     else:
-        from skylocal.ui.null_bridge import NullBridge
+        from couchdive.ui.null_bridge import NullBridge
         bridge = NullBridge()
 
     agent = Agent(

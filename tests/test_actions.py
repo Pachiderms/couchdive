@@ -1,7 +1,7 @@
 import pytest
 
-from skylocal.agent.actions import Click, Done, ParseError, TypeText, parse_step
-from skylocal.control.coords import model_to_screen
+from couchdive.agent.actions import Click, Done, ParseError, TypeText, parse_step
+from couchdive.control.coords import model_to_screen
 
 
 def test_parse_plain_json():
