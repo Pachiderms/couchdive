@@ -89,7 +89,7 @@ def test_say_repond_une_seule_fois_et_termine():
 
 def test_done_termine():
     agent, model, speaker, _ = make_agent([j({"type": "done", "summary": "Fini."})])
-    assert agent.run_task("x") == "Fini."
+    assert agent.run_task("la suite") == "Fini."
     assert model.calls == 1
 
 
@@ -103,20 +103,20 @@ def test_texte_libre_reessaie_puis_le_dit_une_fois():
 
 def test_json_casse_se_termine_avec_message_clair():
     agent, model, speaker, _ = make_agent(['{"action": {"type": "fly"}}'])
-    out = agent.run_task("x")
+    out = agent.run_task("fais la tâche")
     assert model.calls == MAX_PARSE_RETRIES + 1
     assert "pas compris" in out
 
 
 def test_reessai_reussi_apres_une_reponse_invalide():
     agent, model, speaker, _ = make_agent(["blabla", j({"type": "say", "text": "OK"})])
-    assert agent.run_task("x") == "OK"
+    assert agent.run_task("fais la tâche") == "OK"
     assert model.calls == 2
 
 
 def test_action_repetee_arrete_la_tache():
     agent, model, speaker, executor = make_agent([j({"type": "scroll", "dy": -3})])
-    out = agent.run_task("x")
+    out = agent.run_task("fais la tâche")
     assert "tourne en rond" in out
     assert model.calls == 3 and executor.done == ["scroll", "scroll"]
 
@@ -124,6 +124,6 @@ def test_action_repetee_arrete_la_tache():
 def test_plafond_d_etapes():
     actions = [j({"type": "scroll", "dy": d}) for d in range(1, 100)]
     agent, model, speaker, _ = make_agent(actions)
-    out = agent.run_task("x")
+    out = agent.run_task("fais la tâche")
     assert model.calls == Config().agent.max_steps
     assert "maximum" in out

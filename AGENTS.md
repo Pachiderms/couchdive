@@ -50,6 +50,7 @@ src/couchdive/
   eval_intent.py        jeu de 40 phrases « répondre ou agir » (tasks.ps1 eval-intent)
   calibrate.py          mesure de la précision (tasks.ps1 calibrate)
   perception/screen.py  capture dxcam par écran (Snapshot), redimensionnement
+  perception/media.py   état lecture/pause lu par Windows (WinRT), pause/lecture/suivant
   perception/settle.py  attente de stabilité après une action, résultat observé (pur)
   perception/monitors.py écrans, disposition du bureau virtuel, choix (tasks.ps1 monitors)
   perception/uia.py     éléments cliquables de la fenêtre active (pywinauto)
@@ -69,6 +70,7 @@ src/couchdive/
   utils/metrics.py      journaux CSV : étapes (logs/steps.csv), tâches (logs/tasks.csv)
   utils/stats.py        taux de réussite et latences (tasks.ps1 stats)
   utils/debug.py        images de débogage annotées (debug.save_clicks)
+  utils/replay.py       échanges enregistrés (debug.save_steps) et rejeu (tasks.ps1 replay)
 config.yaml             réglages (modèle, perception, voix, sécurité…)
 docs/VRAM_BUDGET.md     budget VRAM détaillé et leviers
 docs/PRECISION.md       chaîne des coordonnées, calibrage, modèles de grounding
@@ -96,6 +98,7 @@ python scripts/check_vram.py [--watch]
 .\tasks.ps1 calibrate              # précision des clics (mire ; -Screen : vrai écran)
 .\tasks.ps1 eval-intent -Model     # répondre ou agir : 40 phrases contre le serveur
 .\tasks.ps1 stats                  # taux de réussite (logs/tasks.csv) et latences
+.\tasks.ps1 replay                 # rejoue la dernière étape enregistrée (-File, -Repeat)
 ```
 
 ## Testé ou non testé : toujours le dire
@@ -210,6 +213,20 @@ pouvoir se mesurer :
 - **Terminal de l'agent au premier plan** (commande tapée) : UIA lit la plus
   haute des autres fenêtres (`Agent._target_window`), et une frappe la met
   d'abord au premier plan ; sinon les touches iraient dans le terminal.
+- **État affirmé sans preuve** (« on est dans Téléchargements », « déjà en pause ») :
+  la capture est réduite (2560 px -> 1280) et ne montre qu'un écran. Le prompt reçoit
+  d'abord l'« état lu par Windows » (`prompts.state_text` : fenêtre au premier plan et
+  processus, sessions média) et doit s'y fier. Un ordre déclaré `done` à la première
+  étape est refusé une fois (`agent.done_needs_proof`, `done_sans_preuve`). Lecture :
+  action `media` (`perception/media.py`, WinRT) : `pause` ne relance jamais, et déjà en
+  pause = fin sans rien toucher. Un clic à confirmer dont le point tombe sur un autre
+  élément que `target` n'est pas proposé à l'utilisateur (`cible_differente`).
+- **Phrases courtes** : un mot isolé inconnu (« Allait. ») n'appelle pas le modèle
+  (`intent.is_noise`) ; oui/non par mots entiers (`answer_kind`, autre = refus) ;
+  « Non, … » après une réponse reprend la demande précédente (`is_correction`).
+- **Rejeu** : `debug.save_steps` écrit l'image et le texte exacts de chaque étape dans
+  `logs/debug/steps` ; `tasks.ps1 replay` les renvoie au serveur. Joins-les à tout
+  signalement d'erreur de perception.
 - **Qt exige le thread principal** : l'overlay tourne dans `main()`, l'agent
   dans un thread à part. Passe par les signaux de `OverlayBridge`.
 - **Arrêt d'urgence** : double Échap, Ctrl+C et Ctrl+Pause arrêtent **tout le

@@ -50,6 +50,16 @@ class WindowAction(BaseModel):
     title: str = ""
 
 
+class MediaAction(BaseModel):
+    """Lecture audio/vidéo par Windows (`perception/media.py`) : pause, lecture,
+    suivant, précédent. `pause` ne relance jamais une lecture, contrairement à la
+    touche lecture/pause ou au bouton du lecteur. `app` : nom du lecteur (Spotify,
+    Chrome…), sinon celui qui joue."""
+    type: Literal["media"]
+    op: Literal["pause", "play", "next", "previous"]
+    app: str = ""
+
+
 class TypeText(BaseModel):
     type: Literal["type"]
     text: str
@@ -94,7 +104,7 @@ class Done(BaseModel):
 
 
 Action = Annotated[
-    Union[Click, DoubleClick, WindowAction, TypeText, Hotkey, Scroll, Point, Wait, Say, Done],
+    Union[Click, DoubleClick, WindowAction, MediaAction, TypeText, Hotkey, Scroll, Point, Wait, Say, Done],
     Field(discriminator="type"),
 ]
 

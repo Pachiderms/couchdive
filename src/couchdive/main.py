@@ -80,6 +80,7 @@ def main() -> None:
     from couchdive.control.stop import KillSwitch, Shutdown
     from couchdive.control.windows import WindowManager
     from couchdive.model.client import ModelClient
+    from couchdive.perception.media import MediaReader
     from couchdive.perception.screen import ScreenCapture
     from couchdive.perception.uia import UIAReader
     from couchdive.utils.metrics import Metrics
@@ -157,6 +158,8 @@ def main() -> None:
         uia=UIAReader(cfg.perception.uia_max_elements, cfg.perception.uia_time_budget_s) if cfg.perception.use_uia else None,
         windows=(WindowManager(cfg.perception.max_windows)
                  if cfg.perception.list_windows else None),
+        media=(MediaReader(cfg.perception.media_timeout_s)
+               if cfg.perception.read_media else None),
         executor=executor,
         safety=SafetyGate(cfg.safety.confirm_keywords, cfg.safety.app_whitelist,
                           cfg.safety.app_blacklist, cfg.safety.confirm_window_close),

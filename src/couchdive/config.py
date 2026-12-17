@@ -34,6 +34,8 @@ class PerceptionCfg(BaseModel):
     uia_time_budget_s: float = 0.5  # lecture de l'arbre UIA coupée ici (éléments trouvés gardés)
     list_windows: bool = True      # liste des fenêtres ouvertes dans le prompt (action window)
     max_windows: int = 15
+    read_media: bool = True        # état lecture/pause lu par Windows (action media)
+    media_timeout_s: float = 0.5
 
     @field_validator("monitors")
     @classmethod
@@ -73,6 +75,7 @@ class AgentCfg(BaseModel):
     settle_pixel_delta: float = 8.0  # écart de gris (0-255) compté comme un changement
     auto_double_click: bool = True  # clic simple pour « ouvrir » un fichier -> double-clic
     toggle_guard: bool = True      # même clic juste après un changement : redemander une fois
+    done_needs_proof: bool = True  # ordre déclaré « déjà fait » sans agir : redemander une fois
     mouse_move_duration_s: float = 0.12
     zoom: bool = False             # second passage sur un recadrage (n'a pas aidé au calibrage)
     zoom_crop_px: int = 768        # largeur du recadrage, en pixels physiques de l'écran
@@ -110,6 +113,8 @@ class OverlayCfg(BaseModel):
 
 class DebugCfg(BaseModel):
     save_clicks: bool = False      # enregistre la capture + la cible de chaque clic
+    save_steps: bool = False       # image + texte envoyés et réponse (rejeu) ; true dans config.yaml
+    keep_steps: int = 200          # nombre d'étapes gardées dans dir/steps
     dir: str = "logs/debug"
 
 

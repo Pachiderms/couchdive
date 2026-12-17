@@ -9,7 +9,7 @@ from pathlib import Path
 FIELDS = ["ts", "task_id", "step", "capture_s", "uia_s", "model_s", "exec_s",
           "settle_s", "total_s", "action", "decision", "ok", "screens", "zoom_s",
           "target_source", "win_s", "observed", "changed_frac", "settled", "error",
-          "uia_n", "uia_status", "hit"]
+          "uia_n", "uia_status", "hit", "media_s"]
 
 # Une ligne par tâche : outcome = done (le modèle dit avoir fini), say (réponse),
 # stop (arrêt demandé), loop (tourne en rond), max_steps, blocked (garde-fou),
