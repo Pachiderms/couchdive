@@ -61,7 +61,12 @@ Maintenant (`perception/settle.py`, réglages `agent.settle_*`) :
 
 - `logs/steps.csv` : nouvelles colonnes `win_s` (liste des fenêtres),
   `observed` (`inchange`, `petit`, `partiel`, `grand`, `anim_arretee`, `bouge`),
-  `changed_frac`, `settled`. `settle_s` mesure l'attente.
+  `changed_frac`, `settled`, `error` (cause d'un échec). `settle_s` mesure l'attente.
+  `observed = sans_cible` : clic sur un `element_id` absent de la liste, sans
+  `x`/`y`, non exécuté (le modèle est prié de donner des coordonnées).
+- `ok` veut dire « exécutée sans erreur », pas « a réussi ». Les lignes
+  `parse_error`, `intent_mismatch`, `duplicate`, `toggle_guard` ne sont pas des
+  actions exécutées : `stats` les liste à part.
 - `logs/tasks.csv` (nouveau) : une ligne par tâche, `outcome` = `done`, `say`,
   `stop`, `loop`, `max_steps`, `blocked`, `parse`, `intent`.
 - `.\tasks.ps1 stats` : part des tâches terminées par `done` (hors simples

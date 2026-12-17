@@ -31,15 +31,39 @@ def _num(v) -> float | None:
         return None
 
 
+# Lignes de steps.csv qui ne sont PAS des actions exécutées : réponse du modèle
+# refusée ou redemandée avant toute action. Leur colonne ok vaut toujours False.
+NOT_EXECUTED = {
+    "parse_error": "réponse illisible (pas de JSON valide)",
+    "intent_mismatch": "« repondre » annoncé mais action proposée : non exécutée",
+    "duplicate": "mêmes coordonnées que le clic précédent pour une autre cible",
+    "toggle_guard": "même action juste après un changement (bascule) : redemandée",
+}
+
+# Colonnes ajoutées avec l'attente de stabilité : absentes d'un journal plus ancien.
+NEW_STEP_COLUMNS = ("observed", "error")
+
+
 def summarize(tasks: list[dict], steps: list[dict]) -> dict:
-    """Chiffres clés (pur, testé)."""
+    """Chiffres clés (pur, testé).
+
+    `per_action` ne compte que les actions exécutées ; `not_executed` les réponses
+    refusées ou redemandées ; `errors` les causes d'échec les plus fréquentes."""
     actions = [t for t in tasks if t.get("outcome") != "say"]   # les réponses ne comptent pas
     outcomes = Counter(t.get("outcome") or "?" for t in tasks)
     done = sum(1 for t in actions if t.get("outcome") == "done")
     per_action: dict[str, dict] = {}
     groups: dict[str, list[dict]] = defaultdict(list)
+    skipped: Counter = Counter()
+    errors: Counter = Counter()
     for s in steps:
-        groups[s.get("action") or "?"].append(s)
+        name = s.get("action") or "?"
+        if name in NOT_EXECUTED:
+            skipped[name] += 1
+            continue
+        groups[name].append(s)
+        if s.get("error"):
+            errors[s["error"].split(" ; ")[0][:80]] += 1
     for name, rows in sorted(groups.items()):
         def med(col):
             vals = [v for v in (_num(r.get(col)) for r in rows) if v is not None]
@@ -57,6 +81,9 @@ def summarize(tasks: list[dict], steps: list[dict]) -> dict:
         "outcomes": dict(outcomes),
         "per_action": per_action,
         "observed": dict(observed),
+        "not_executed": dict(skipped),
+        "errors": dict(errors.most_common(5)),
+        "old_steps_format": bool(steps) and not all(c in steps[0] for c in NEW_STEP_COLUMNS),
     }
 
 
@@ -67,15 +94,29 @@ def main() -> None:
     ap.add_argument("--config", default="config.yaml")
     args = ap.parse_args()
     cfg = load_config(args.config)
-    r = summarize(_read(Path(cfg.metrics.tasks_csv_path)), _read(Path(cfg.metrics.csv_path)))
+    tasks_path = Path(cfg.metrics.tasks_csv_path)
+    r = summarize(_read(tasks_path), _read(Path(cfg.metrics.csv_path)))
+    if not tasks_path.exists():
+        print(f"{tasks_path} absent : aucune tâche lancée depuis la mise à jour. Lance "
+              "l'agent (tasks.ps1 run), fais quelques tâches, puis relance stats.")
+    if r["old_steps_format"]:
+        print(f"{cfg.metrics.csv_path} vient d'une version antérieure (sans résultat observé "
+              "ni cause d'échec) : il sera archivé au prochain lancement de l'agent.")
     rate = "—" if r["success_rate"] is None else f"{r['success_rate']:.0%}"
     print(f"Tâches : {r['tasks']} (dont {r['action_tasks']} avec actions) ; "
           f"terminées par done : {rate}")
     print("Issues : " + ", ".join(f"{k} {v}" for k, v in sorted(r["outcomes"].items())))
-    print("\nAction          n    ok   total_s  model_s  settle_s  (médianes)")
+    print("\nActions exécutées (ok = exécutée sans erreur ; ne dit pas si elle a réussi)")
+    print("Action          n    ok   total_s  model_s  settle_s  (médianes)")
     for name, a in r["per_action"].items():
         print(f"{name:<14}{a['n']:>4}{a['ok']:>6}{a['total_s'] or 0:>10}"
               f"{a['model_s'] or 0:>9}{a['settle_s'] or 0:>10}")
+    if r["errors"]:
+        print("\nCauses d'échec : " + " ; ".join(f"{k} ({v})" for k, v in r["errors"].items()))
+    if r["not_executed"]:
+        print("\nRéponses non exécutées :")
+        for k, v in sorted(r["not_executed"].items()):
+            print(f"  {k:<16}{v:>4}  {NOT_EXECUTED[k]}")
     if r["observed"]:
         print("\nRésultat observé après les actions : "
               + ", ".join(f"{k} {v}" for k, v in sorted(r["observed"].items())))

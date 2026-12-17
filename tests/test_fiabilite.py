@@ -386,8 +386,45 @@ def test_resume_des_mesures():
               "settle_s": "", "observed": ""},
              {"action": "window", "ok": "True", "total_s": "1.0", "model_s": "0.8",
               "settle_s": "0.3", "observed": "grand"}]
+    steps.append({"action": "intent_mismatch", "ok": "False", "model_s": "2.2"})
     r = summarize(tasks, steps)
+    assert r["not_executed"] == {"intent_mismatch": 1} and "intent_mismatch" not in r["per_action"]
+    assert r["old_steps_format"]                       # pas de colonne error
     assert r["action_tasks"] == 3 and r["success_rate"] == 0.667
     assert r["per_action"]["click"] == {"n": 2, "ok": 1, "total_s": 3.0, "model_s": 1.25,
                                         "settle_s": 0.4}
     assert r["observed"] == {"partiel": 1, "grand": 1}
+
+
+def test_resume_causes_d_echec():
+    from couchdive.utils.stats import summarize
+
+    steps = [{"action": "click", "ok": "False", "observed": "sans_cible",
+              "error": "element_id 12 absent (la liste va de 0 à 4) ; donne x et y"}] * 3
+    r = summarize([], steps)
+    assert r["errors"] == {"element_id 12 absent (la liste va de 0 à 4)": 3}
+    assert not r["old_steps_format"]
+
+
+def test_element_id_absent_sans_coordonnees_n_est_pas_execute():
+    els = [UIElement(0, "OK", "Button", 5, 5, 0, 0, 10, 10)]
+    model = Model(("clic", {"type": "click", "element_id": 7}),
+                  ("ok", {"type": "done"}))
+    a, ex, met = agent(model, uia=Uia(els))
+    a.run_task("clique sur OK")
+    assert ex.done == []
+    assert "element_id 7 absent (la liste va de 0 à 0) ; donne x et y" in model.texts[1]
+    assert met.rows[0]["observed"] == "sans_cible" and met.rows[0]["ok"] is False
+    assert met.tasks[0]["actions"] == 0
+
+
+def test_erreur_d_execution_journalisee():
+    class Boom(Exec):
+        def execute(self, a, snap, els, pos=None):
+            raise RuntimeError("pynput HS")
+
+    model = Model(("clic", PLAY), ("ok", {"type": "done"}))
+    a, _, met = agent(model)
+    a.executor = Boom()
+    a.run_task("x")
+    assert met.rows[0]["ok"] is False and met.rows[0]["error"] == "RuntimeError: pynput HS"
