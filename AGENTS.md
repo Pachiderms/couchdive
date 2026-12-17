@@ -232,6 +232,11 @@ pouvoir se mesurer :
   Parents retenus comme l'agent : seulement les lanceurs et consoles en remontant
   (`agent_ancestors`) ; explorer.exe, parent de PowerShell lancé du menu Démarrer,
   faisait disparaître toutes les fenêtres de l'Explorateur de la liste.
+- **Texte des terminaux** : la capture réduite (2560 -> 1024 par écran avec
+  `monitors: all`) rend leur texte illisible. Pour un terminal (Terminal Windows,
+  console) ou le Bloc-notes, `UIAReader.read_text` lit le texte visible (TextPattern) et
+  ses dernières lignes vont dans l'état lu par Windows (`perception.read_window_text`,
+  colonne `text_n`). mintty (Git Bash) n'a pas d'accessibilité : le prompt le dit.
 - **Réponse contredite** : une réponse qui dit une application ouverte alors qu'elle
   n'est pas dans la liste des fenêtres est refusée (`claims_absent_window`,
   `contradiction`). Fin « je tourne en rond » : le dernier blocage est dit.

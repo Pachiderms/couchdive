@@ -135,6 +135,7 @@ def build_messages(
     windows: list | None = None,
     foreground=None,
     media: list | None = None,
+    window_text: str | None = None,
 ) -> list[dict]:
     """`reply_only` : le pré-filtre a vu une simple question (seul say permis).
     `with_intent=False` : ancien prompt sans le champ intent (comparaison).
@@ -155,7 +156,7 @@ def build_messages(
         text += REPLY_ONLY_NOTE + "\n\n"
     elif act_only:
         text += ACT_NOTE + "\n\n"
-    text += state_text(foreground, media)
+    text += state_text(foreground, media, window_text)
     frames = snap.frames
     shown = [f.monitor for f in frames if f.monitor is not None]
     active = next((m for m in snap.monitors if m.index == snap.active), None)
@@ -192,7 +193,8 @@ def build_messages(
     ]
 
 
-def state_text(foreground=None, media: list | None = None) -> str:
+def state_text(foreground=None, media: list | None = None, window_text: str | None = None
+               ) -> str:
     """Section « État lu par Windows » : la source fiable de l'état, avant l'image."""
     lines = []
     if foreground is not None:
@@ -203,6 +205,17 @@ def state_text(foreground=None, media: list | None = None) -> str:
         if proc.lower() == "explorer.exe" and foreground.title:
             line += f" : l'Explorateur est sur « {foreground.title[:60]} »"
         lines.append(line)
+    if window_text:
+        lines.append("Texte affiché dans cette fenêtre (lu par Windows, dernières lignes ; "
+                     "c'est la sortie des commandes) :\n```\n" + window_text + "\n```")
+    elif window_text == "" and foreground is not None:
+        proc = (getattr(foreground, "process", "") or "").lower()
+        from couchdive.perception.uia import NO_TEXT_PROCS
+
+        if proc in NO_TEXT_PROCS:
+            lines.append(f"Texte de cette fenêtre : illisible par Windows ({proc}) ; la capture "
+                         "réduite ne permet pas de lire son petit texte, dis-le plutôt que "
+                         "d'inventer.")
     if media is not None:
         if media:
             from couchdive.perception.media import format_media
