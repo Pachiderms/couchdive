@@ -23,6 +23,7 @@ class Click(BaseModel):
     y: Optional[float] = None
     button: Literal["left", "right"] = "left"
     double: bool = False
+    screen: Optional[int] = None          # écran des coordonnées (plusieurs captures)
 
 
 class TypeText(BaseModel):
@@ -41,6 +42,7 @@ class Scroll(BaseModel):
     dy: int                               # négatif = vers le bas
     x: Optional[float] = None
     y: Optional[float] = None
+    screen: Optional[int] = None
 
 
 class Point(BaseModel):
@@ -49,6 +51,7 @@ class Point(BaseModel):
     x: float
     y: float
     label: str = ""
+    screen: Optional[int] = None
 
 
 class Wait(BaseModel):

@@ -32,7 +32,45 @@ q8_0 : ≈ moitié                               ->  8192 tokens ≈ 0,6 Go
 
 Une capture de 1280×720 coûte environ 1 000 à 1 500 tokens visuels selon le
 modèle. Avec une seule image par étape et l'historique en texte, 8192 tokens
-de contexte suffisent largement.
+de contexte suffisent largement (plusieurs écrans : voir plus bas).
+
+## Plusieurs écrans (`perception.monitors`)
+
+Par défaut (`active`), une seule image par étape : celle de l'écran où se trouve
+la fenêtre au premier plan. Le budget ci-dessus ne change pas, quel que soit le
+nombre d'écrans branchés.
+
+Avec `all` ou une liste, l'agent envoie **une image par écran**, chacune réduite à
+`multi_max_width` (1024 par défaut), plafonnée à `max_screens` images. On n'assemble
+pas tout en une seule image géante : sur un 2560x1440 + 1920x1080 côte à côte, une
+image unique de 1280 px de large réduirait chaque écran d'un facteur 3,5 et rendrait
+les petits boutons illisibles pour un modèle 8B.
+
+Estimation pour Qwen3-VL (environ un token visuel par carré de 32x32 px de l'image
+envoyée ; **à mesurer**, ces chiffres ne sont pas relevés sur la machine) :
+
+| Réglage | Images | Tokens visuels | Effet |
+|---|---|---|---|
+| `active`, `max_width: 1280` (16:9) | 1 | ~920 | référence |
+| `all`, 2 écrans, `multi_max_width: 1024` | 2 | ~1 150 | +25 % de tokens |
+| `all`, 3 écrans, `multi_max_width: 1024` | 3 | ~1 730 | +90 % de tokens |
+| `all`, 2 écrans, `multi_max_width: 1280` | 2 | ~1 840 | ×2 |
+
+- **VRAM** : le cache KV est réservé pour tout le contexte (8192) au lancement de
+  llama-server, il ne grossit pas. Les tampons de l'encodeur d'images dépendent de
+  la plus grande image (les images sont encodées l'une après l'autre), donc ils ne
+  grossissent pas non plus tant que `multi_max_width ≤ max_width`. Le risque est de
+  **remplir le contexte** : garde moins de ~4 000 tokens visuels par étape.
+- **Latence** : l'encodage des images et le préremplissage croissent à peu près avec
+  le nombre de tokens visuels. Compte environ +25 % de `model_s` pour deux écrans à
+  1024 px et le double pour deux écrans à 1280 px, à vérifier dans `logs/steps.csv`
+  (colonne `screens` = nombre d'images de l'étape).
+- **Précision** : à 1024 px, un écran 2560x1440 est réduit 2,5 fois (contre 2 fois
+  à 1280). Si les clics par coordonnées deviennent moins précis, reste en `active`
+  ou monte `multi_max_width`.
+- llama-server doit accepter plusieurs images dans un même message (c'est le cas
+  des versions récentes de llama.cpp pour Qwen3-VL, **non vérifié ici**). S'il
+  n'en lit qu'une, reste en `active`.
 
 ## Leviers si ça déborde (du plus au moins efficace)
 

@@ -149,7 +149,8 @@ def main() -> None:
     agent = Agent(
         cfg=cfg,
         model=model,
-        capture=ScreenCapture(cfg.perception.monitor, cfg.perception.max_width),
+        capture=ScreenCapture(cfg.perception.monitors, cfg.perception.max_width,
+                              cfg.perception.multi_max_width, cfg.perception.max_screens),
         uia=UIAReader(cfg.perception.uia_max_elements) if cfg.perception.use_uia else None,
         executor=executor,
         safety=SafetyGate(cfg.safety.confirm_keywords, cfg.safety.app_whitelist,

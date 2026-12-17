@@ -12,8 +12,15 @@ model:
   timeout_s: 60            # délai max d'une réponse du modèle (s)
 
 perception:
-  monitor: 0
-  max_width: 1280          # largeur de la capture envoyée au modèle (plus petit = plus rapide)
+  # Écrans montrés au modèle (numéros : tasks.ps1 monitors) :
+  #   active  -> l'écran de la fenêtre au premier plan (sinon du curseur) ; 1 image
+  #   primary -> toujours l'écran principal ; 1 image
+  #   all     -> tous les écrans, l'actif en premier ; 1 image par écran
+  #   [1, 2]  -> ces écrans-là
+  monitors: active
+  max_width: 1280          # largeur de la capture, un seul écran (plus petit = plus rapide)
+  multi_max_width: 1024    # largeur de chaque capture quand plusieurs écrans sont envoyés
+  max_screens: 3           # images max par étape (VRAM et latence : docs/VRAM_BUDGET.md)
   jpeg_quality: 85
   use_uia: true            # ajoute la liste des éléments cliquables (arbre d'accessibilité)
   uia_max_elements: 80

@@ -21,16 +21,13 @@ class FakeModel:
         return reply, 0.01
 
 
-class FakeFrame:
-    img_w, img_h, screen_w, screen_h = 1280, 720, 2560, 1440
-
-    def to_data_url(self, quality=85):
-        return "data:image/jpeg;base64,"
-
-
 class FakeCapture:
     def grab(self):
-        return FakeFrame()
+        from PIL import Image
+
+        from couchdive.perception.screen import Frame, Snapshot
+
+        return Snapshot([Frame(Image.new("RGB", (64, 36)), 2560, 1440, 0.0)])
 
     def wait_until_settled(self, before, timeout_s, stop_event=None):
         return before
