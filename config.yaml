@@ -86,10 +86,14 @@ safety:
   app_whitelist: [] # ex: [notepad.exe, chrome.exe] ; vide = toutes les applis
   app_blacklist: [keepass.exe, 1password.exe, bitwarden.exe]
   confirm_timeout_s: 15
+  # Fermer une fenêtre : always | unless_exact (pas de question si le titre donné désigne
+  # cette seule fenêtre ; toujours une question dès la 2e fermeture d'une tâche) | never
+  confirm_window_close: unless_exact
   hard_exit_after_s: 2 # double Échap / Ctrl+C : arrêt forcé si l'arrêt propre traîne
 
 overlay:
   enabled: true
+  exclude_from_capture: true # calque invisible pour les captures (le modèle ne voit ni cercle ni statut)
   # Panneau de statut : grandit avec la réponse de l'agent (pixels logiques Qt).
   status_font_pt: 11
   status_min_width: 420

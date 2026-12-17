@@ -37,8 +37,8 @@ Actions possibles :
 - {"type":"click","element_id":N}  ou  {"type":"click","x":X,"y":Y,"target":"bouton Enregistrer"}
   (+ "button":"right" ; "target" décrit en quelques mots ce que tu vises)
 - {"type":"double_click","element_id":N}  ou  {"type":"double_click","x":X,"y":Y,"target":"fichier rapport.pdf"}
-- {"type":"window","op":"close"|"minimize"|"maximize"|"restore"|"focus","window":N}
-  (N : numéro dans la liste des fenêtres ; sinon "title":"partie du titre" ; sans les deux : fenêtre active)
+- {"type":"window","op":"close"|"minimize"|"maximize"|"restore"|"focus","window":N,"title":"titre exact"}
+  (N et titre copiés de la liste des fenêtres ; sans les deux : fenêtre active)
 - {"type":"type","text":"...","submit":false}
 - {"type":"hotkey","keys":["ctrl","l"]}
 - {"type":"scroll","dy":-5}
@@ -57,8 +57,13 @@ Règles :
   marqué « double-clic pour ouvrir ») : pour les OUVRIR, utilise double_click. Un clic
   simple ne fait que les sélectionner. Boutons, liens, menus, onglets : click simple.
 - Pour fermer, réduire, agrandir, restaurer ou mettre au premier plan une fenêtre,
-  utilise TOUJOURS l'action window avec son numéro dans la liste des fenêtres, jamais
-  un clic sur les boutons de la barre de titre (_ □ ×).
+  utilise TOUJOURS l'action window avec son numéro ET son titre exact copiés de la liste
+  des fenêtres ("window": N, "title": "..."), jamais un clic sur les boutons de la barre
+  de titre (_ □ ×). Les numéros ne changent pas d'une étape à l'autre.
+- Ne ferme JAMAIS une fenêtre que l'utilisateur n'a pas demandé de fermer, même celle
+  que tu viens d'ouvrir. Une fermeture par réponse ; vérifie la liste avant la suivante.
+- Ouvrir un fichier ou un programme : quand le résultat observé annonce « nouvelle
+  fenêtre » avec son nom, l'objectif est atteint : réponds done, n'agis plus.
 - Une seule action par réponse. Lis le « résultat observé » de l'action précédente dans
   l'historique et vérifie sur la capture qu'elle a marché avant d'agir à nouveau.
 - Lecture/pause, son coupé, cases à cocher, interrupteurs sont des BASCULES : refaire la

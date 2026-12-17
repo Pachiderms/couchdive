@@ -195,6 +195,12 @@ pouvoir se mesurer :
 - **Fenêtres** : `window` (fermer, réduire, agrandir, restaurer, premier plan)
   agit par Win32 sur la fenêtre choisie dans la liste numérotée, jamais par un
   clic sur la barre de titre. Titre ambigu : confirmation (`SafetyGate`).
+  Numéros stables (`IdBook`) ; fermer demande confirmation sauf numéro + titre exact
+  et unique, et toujours dès la 2e fermeture d'une tâche (`safety.confirm_window_close`).
+  Les fenêtres apparues ou fermées vont dans le résultat observé (`diff_windows`).
+- **Overlay et captures** : le calque est exclu des captures
+  (`overlay.exclude_from_capture`) ; sinon le modèle le voit et l'attente de
+  stabilité prend son statut défilant pour une vidéo.
 - **Arbre UIA lent ou vide** : `UIAReader` coupe à 0,25 s et renvoie une liste
   vide en cas d'erreur ; le modèle doit alors se rabattre sur les coordonnées.
 - **Qt exige le thread principal** : l'overlay tourne dans `main()`, l'agent

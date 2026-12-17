@@ -37,6 +37,27 @@ class OverlayBridge(QObject):
     clear = pyqtSignal()
 
 
+WDA_EXCLUDEFROMCAPTURE = 0x11     # Windows 10 2004 et plus
+
+
+def exclude_from_capture(hwnd: int) -> bool:
+    """Rend le calque invisible pour les captures d'écran (dxcam compris), pas pour
+    l'utilisateur. Sans cela, le modèle voyait le cercle de cible et le panneau de
+    statut, et l'attente de stabilité prenait leurs changements (et le défilement
+    du texte) pour une animation de la page : « vidéo mise en pause ? » à tort."""
+    try:
+        import ctypes
+
+        ok = bool(ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE))
+    except Exception as e:
+        print(f"[overlay] exclusion des captures impossible : {e}", flush=True)
+        return False
+    if not ok:
+        print("[overlay] exclusion des captures refusée par Windows (version < 10 2004 ?) ; "
+              "le calque apparaîtra dans les captures.", flush=True)
+    return ok
+
+
 def _monitors_or_empty() -> list[Monitor]:
     try:
         from couchdive.perception.monitors import list_monitors
@@ -189,6 +210,7 @@ class Overlay(QObject):
 
     def __init__(self, bridge: OverlayBridge, cfg: OverlayCfg | None = None):
         super().__init__()
+        self.cfg = cfg or OverlayCfg()
         monitors = {m.device.upper(): m for m in _monitors_or_empty()}
         primary = QApplication.primaryScreen()
         self.layers: list[ScreenOverlay] = []
@@ -212,6 +234,8 @@ class Overlay(QObject):
     def show(self) -> None:
         for layer in self.layers:
             layer.show()
+            if self.cfg.exclude_from_capture:
+                exclude_from_capture(int(layer.winId()))
 
     def _show_target(self, x: int, y: int, label: str) -> None:
         for layer in self.layers:
