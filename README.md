@@ -174,6 +174,11 @@ mire (ou sur la fenêtre au premier plan avec `-Screen`) et dit si elle vient de
 chaîne de coordonnées ou du modèle. `debug.save_clicks: true` enregistre chaque clic
 dans `logs/debug/`. Détails et choix du modèle : `docs/PRECISION.md`.
 
+**L'agent agit alors qu'il fallait juste répondre ?** Le modèle décide d'abord
+« répondre » ou « agir » (champ imposé dans sa réponse), et les salutations et
+questions évidentes ne peuvent recevoir qu'une réponse. `.\tasks.ps1 eval-intent -Model`
+mesure le taux de bonnes décisions sur 40 phrases, avec trois réglages comparés.
+
 Les réglages se changent en paramètres, par exemple
 `.\tasks.ps1 server -Port 8081 -HfModel <dépôt:quant> -LlamaDir ~/llama.cpp`.
 Si PowerShell refuse le script : `powershell -ExecutionPolicy Bypass -File .\tasks.ps1 run`.
@@ -213,6 +218,7 @@ src/couchdive/
   agent/actions.py      schéma JSON des actions + parseur
   agent/prompts.py      prompt système et messages multimodaux
   agent/grounding.py    précision des clics (zoom, aimantation UIA)
+  agent/intent.py       répondre ou agir (pré-filtre, schéma imposé)
   calibrate.py          mesure de la précision des clics
   perception/screen.py  capture dxcam par écran, redimensionnement, stabilité
   perception/monitors.py écrans et bureau virtuel (tasks.ps1 monitors)

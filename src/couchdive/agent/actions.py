@@ -77,6 +77,7 @@ Action = Annotated[
 
 
 class Step(BaseModel):
+    intent: Optional[Literal["repondre", "agir"]] = None   # décision prise en premier
     thought: str = ""
     risky: bool = False                   # le modèle signale lui-même une action sensible
     action: Action

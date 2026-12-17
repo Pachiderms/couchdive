@@ -15,7 +15,7 @@ class FakeModel:
         self.replies = list(replies)
         self.calls = 0
 
-    def complete(self, messages):
+    def complete(self, messages, response_format=None):
         self.calls += 1
         reply = self.replies[min(self.calls - 1, len(self.replies) - 1)]
         return reply, 0.01

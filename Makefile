@@ -17,7 +17,7 @@ CTX       ?= 8192
 SERVER_FLAGS ?= -ngl 99 -c $(CTX) -fa on --cache-type-k q8_0 --cache-type-v q8_0
 
 .DEFAULT_GOAL := help
-.PHONY: help sync test run run-voice run-no-overlay mic monitors calibrate server vram clean
+.PHONY: help sync test run run-voice run-no-overlay mic monitors calibrate eval-intent server vram clean
 
 help: ## Affiche cette aide
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-15s %s\n", $$1, $$2}'
@@ -45,6 +45,9 @@ monitors: ## Liste les écrans : numéros, tailles, positions, échelles — Win
 
 calibrate: ## Précision des clics sur une mire (SCREEN=1 vrai écran, ZOOM=1, MODELS="url,mode …")
 	$(UV) run python -m couchdive.calibrate --config $(CONFIG) $(if $(SCREEN),--screen) $(if $(SIZE),--size $(SIZE)) $(if $(ZOOM),--zoom) $(if $(MODELS),--models $(MODELS))
+
+eval-intent: ## Répondre ou agir : jeu de 40 phrases (MODEL=1 : interroge aussi le serveur)
+	$(UV) run python -m couchdive.eval_intent --config $(CONFIG) $(if $(MODEL),--model)
 
 server: ## Lance llama-server (WSL2/Linux), port 8080 par défaut
 	$(LLAMA_BIN) -hf $(HF_MODEL) --host $(HOST) --port $(PORT) $(SERVER_FLAGS)

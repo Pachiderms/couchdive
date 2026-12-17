@@ -16,6 +16,7 @@ class ModelCfg(BaseModel):
     max_tokens: int = 256
     coord_mode: Literal["norm1000", "pixel"] = "norm1000"
     timeout_s: float = 60.0
+    structured_output: bool = True   # schéma JSON imposé (champ intent en premier)
 
 
 class PerceptionCfg(BaseModel):
@@ -65,6 +66,7 @@ class AgentCfg(BaseModel):
     zoom_crop_px: int = 768        # largeur du recadrage, en pixels physiques de l'écran
     snap_to_uia: bool = True       # clic au centre du bouton UIA sous le point du modèle
     snap_radius_px: int = 12       # tolérance autour des boutons (pixels physiques)
+    intent_prefilter: bool = True  # règles sans modèle : salutations et questions -> réponse
 
 
 class SafetyCfg(BaseModel):

@@ -10,6 +10,7 @@ model:
   #   pixel    -> pixels de l'image envoyée (famille Qwen2.5-VL / UI-TARS-1.5)
   coord_mode: norm1000
   timeout_s: 60 # délai max d'une réponse du modèle (s)
+  structured_output: true # schéma JSON imposé : le modèle décide d'abord « repondre » ou « agir »
 
 perception:
   # Écrans montrés au modèle (numéros : tasks.ps1 monitors) :
@@ -50,6 +51,7 @@ agent:
   zoom_crop_px: 768 # largeur du recadrage (pixels de l'écran) ; plus petit = plus agrandi
   snap_to_uia: true # clique au centre du bouton (arbre d'accessibilité) sous le point visé
   snap_radius_px: 12
+  intent_prefilter: true # salutations et questions évidentes : réponse seule, sans appel en plus
 
 safety:
   # Mots qui déclenchent une confirmation s'ils apparaissent dans l'élément ciblé
