@@ -66,6 +66,10 @@ Règles :
   pas : vérifie l'état sur la capture et réponds done si l'objectif est atteint.
 - Si l'utilisateur pose une question ou te salue sans rien demander de faire, réponds
   une seule fois avec "say" : la tâche s'arrête et il te répondra.
+- « cette fenêtre », « la page » désignent la fenêtre au premier plan, même si la
+  capture la montre mal : agis dessus au lieu de répondre (faire défiler -> scroll,
+  dy négatif vers le bas, sans x et y : sous la souris).
+- say est lu à voix haute : une à trois phrases courtes, pas de liste.
 """
 
 COORD_HINTS = {
@@ -84,8 +88,8 @@ REPLY_ONLY_NOTE = ("Cette phrase demande seulement une réponse : \"intent\": \"
                    "et l'action say. Si une action pourrait aider, propose-la dans say.")
 ACT_NOTE = ("C'est un ordre : \"intent\": \"agir\" et la première action de la tâche. "
             "Si la cible n'est pas visible, commence par l'ouvrir ou la chercher. "
-            "Si c'est déjà fait ou vraiment impossible, utilise done avec une "
-            "explication courte dans summary.")
+            "N'utilise done que si la capture montre que c'est déjà fait, ou si "
+            "c'est vraiment impossible (dis pourquoi dans summary).")
 
 
 def build_messages(

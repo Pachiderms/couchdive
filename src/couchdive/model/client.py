@@ -20,6 +20,7 @@ class ModelClient:
         # Sortie contrainte par schéma JSON (grammaire côté llama-server). Désactivée
         # d'elle-même si le serveur refuse le paramètre.
         self.structured_output = structured_output
+        self.last_truncated = False       # dernière réponse coupée par max_tokens
 
     def complete(self, messages: list[dict], response_format: dict | None = None
                  ) -> tuple[str, float]:
@@ -41,7 +42,11 @@ class ModelClient:
             resp = self.client.chat.completions.create(
                 model=self.name, messages=messages, temperature=self.temperature,
                 max_tokens=self.max_tokens)
-        return resp.choices[0].message.content or "", time.perf_counter() - t0
+        choice = resp.choices[0]
+        self.last_truncated = getattr(choice, "finish_reason", None) == "length"
+        if self.last_truncated:
+            print(f"[modèle] réponse coupée à max_tokens={self.max_tokens}.", flush=True)
+        return choice.message.content or "", time.perf_counter() - t0
 
     def healthcheck(self) -> bool:
         try:
