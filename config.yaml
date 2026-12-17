@@ -83,7 +83,7 @@ voice:
   # Une trame n'est de la parole que si webrtcvad le dit ET si elle dépasse le
   # bruit de fond (mesuré en continu) de snr_db ET le plancher min_speech_dbfs.
   snr_db: 12
-  min_speech_dbfs: -52 # `tasks.ps1 mic` affiche la valeur conseillée pour ton micro
+  min_speech_dbfs: -65 # conseillé par `tasks.ps1 mic` le 17/12 (bruit de fond -76) ; -55 si faux déclenchements
   tts_tail_ms: 400 # micro encore ignoré après la voix de l'agent (écho)
   input_device: # vide = micro par défaut ; sinon numéro ou partie du nom (voir tasks.ps1 mic)
   input_samplerate: # vide = fréquence native du micro (rééchantillonnée à 16 kHz)

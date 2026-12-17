@@ -76,7 +76,7 @@ class VoiceCfg(BaseModel):
     min_speech_ms: int = 300
     # Détection de parole : webrtcvad ET trame assez forte (bruit de fond adaptatif)
     snr_db: float = 12.0           # écart minimal au bruit de fond
-    min_speech_dbfs: float = -52.0  # plancher absolu de la voix (voir tasks.ps1 mic)
+    min_speech_dbfs: float = -65.0  # plancher absolu de la voix (tasks.ps1 mic, 17/12)
     tts_tail_ms: int = 400         # micro encore ignoré après la fin de la synthèse vocale
     input_device: int | str | None = None
     input_samplerate: int | None = None

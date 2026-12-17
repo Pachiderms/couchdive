@@ -61,7 +61,7 @@ class VoiceListener(threading.Thread):
         stop_event: threading.Event | None = None,
         options: SttOptions | None = None,
         snr_db: float = 12.0,
-        min_speech_dbfs: float = -52.0,
+        min_speech_dbfs: float = -65.0,
         tts_tail_ms: int = 400,
         warmup: bool = True,
     ):

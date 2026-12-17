@@ -66,9 +66,11 @@ CPU à chaque fois. Désormais une trame de 30 ms n'est de la parole que si :
 2. elle dépasse le **bruit de fond** de `snr_db` (12 dB). Le bruit de fond est
    estimé en continu hors parole (descend vite, remonte lentement) et affiché
    dans le journal de niveau ;
-3. elle dépasse le plancher absolu `min_speech_dbfs` (-52 dBFS). Ta voix donne
-   des trames vers -40/-45 dBFS ; les bruits du journal restaient vers -55/-60.
-   `.\tasks.ps1 mic` affiche la valeur conseillée pour ton micro.
+3. elle dépasse le plancher absolu `min_speech_dbfs` (-65 dBFS, conseillé par
+   `.\tasks.ps1 mic` le 17/12 : bruit de fond -76 dBFS, voix vers -53 dBFS).
+   Avec ce plancher, c'est l'écart au bruit de fond (-76 + 12 = -64 dBFS) qui
+   décide. Si des bruits déclenchent encore « parole détectée… », remonte le
+   plancher vers -55 (les bruits du 1er journal tournaient vers -55/-60).
 
 `speech_start_ms` passe à 120 ms et `min_speech_ms` à 300 ms (clics, toux).
 
