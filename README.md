@@ -139,7 +139,7 @@ Contrôle la VRAM avec `uv run python scripts/check_vram.py`
 3. Terminal 2 : `uv run couchdive --no-voice`.
 4. Tape une consigne simple, par exemple
    `écris bonjour dans le Bloc-notes`, puis remets le Bloc-notes au premier plan.
-5. **Double Échap** arrête l'agent à tout moment.
+5. **Double Échap** ou **Ctrl+C** dans le terminal arrête l'agent à tout moment.
 6. Les latences de chaque étape sont dans `logs/steps.csv`.
 
 ## Lancement
@@ -153,7 +153,9 @@ uv run couchdive                 # voix + overlay
 uv run couchdive --no-voice      # commandes tapées seulement (pour déboguer)
 ```
 
-**Double Échap** arrête l'agent à tout moment. Dire « stop » ou « arrête » aussi.
+**Double Échap** ou **Ctrl+C** (dans le terminal) arrête tout l'agent, même pendant
+qu'il attend le modèle ; s'il ne s'arrête pas en 2 s, il est tué. Dire « stop » ou
+« arrête » n'arrête que la tâche en cours.
 Parler pendant une tâche ajoute une consigne (« non, plutôt dans le dossier Documents »).
 
 ## Structure

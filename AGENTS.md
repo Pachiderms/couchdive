@@ -25,7 +25,8 @@ La capture suivante sert de vérification.
   d'interface 7–8B (GUI-Owl-1.5, UI-TARS-1.5), faster-whisper, dxcam,
   pywinauto, pynput, overlay PyQt6.
 - **La sécurité passe avant la vitesse.** Ne jamais affaiblir :
-  - l'arrêt d'urgence par **double Échap** (`control/safety.py`, `KillSwitch`) ;
+  - l'arrêt d'urgence : **double Échap**, Ctrl+C, arrêt forcé de secours
+    (`control/stop.py`) ;
   - la **confirmation** avant d'envoyer, supprimer, payer (`SafetyGate`,
     `safety.confirm_keywords`, drapeau `risky`) ;
   - l'interdiction de **saisir un mot de passe** ou un numéro de carte
@@ -49,7 +50,8 @@ src/couchdive/
   model/client.py       client llama-server (API compatible OpenAI)
   control/executor.py   souris / clavier (pynput)
   control/coords.py     conversion coordonnées modèle → écran (fonction pure)
-  control/safety.py     double Échap, confirmations, listes blanche/noire
+  control/safety.py     confirmations, listes blanche/noire
+  control/stop.py       arrêt d'urgence : double Échap, Ctrl+C, arrêt forcé
   voice/stt.py          micro → VAD → faster-whisper
   voice/tts.py          synthèse vocale (pyttsx3 ou kokoro)
   ui/overlay.py         calque transparent PyQt6
@@ -85,7 +87,7 @@ Windows. Dans chaque PR et chaque compte rendu, sépare clairement :
 
 - **Testé ici** : ce qui a tourné réellement (ex. `uv run pytest -q`).
 - **Non testé** : tout ce qui touche dxcam, pywinauto/UIA, `ctypes.windll`,
-  le double Échap (filtre `win32_event_filter`), la DPI, l'overlay, le micro,
+  le double Échap (`GetAsyncKeyState`), Ctrl+C dans la console Windows, la DPI, l'overlay, le micro,
   le GPU et llama-server. Dis ce que la personne doit vérifier sur Windows.
 
 Vérifié le 16/12/2026 sous Linux : `uv sync` installe tout (dxcam et pywinauto
@@ -129,8 +131,13 @@ pouvoir se mesurer :
   vide en cas d'erreur ; le modèle doit alors se rabattre sur les coordonnées.
 - **Qt exige le thread principal** : l'overlay tourne dans `main()`, l'agent
   dans un thread à part. Passe par les signaux de `OverlayBridge`.
-- **Échap simulé** : le `KillSwitch` ignore les touches injectées
-  (`LLKHF_INJECTED`) pour qu'un Échap tapé par l'agent ne l'arrête pas.
+- **Arrêt d'urgence** : double Échap, Ctrl+C et Ctrl+Pause arrêtent **tout le
+  processus**, avec `os._exit` après `safety.hard_exit_after_s` si l'arrêt propre
+  traîne. Le double Échap est scruté (`GetAsyncKeyState`, sans hook ni droits
+  admin) ; il ignore les touches pendant que l'agent tape (`Executor.is_injecting`).
+  Toute attente ou boucle nouvelle doit vérifier `stop_event` (jamais de
+  `time.sleep` long, jamais d'attente sans délai). Avec Qt, un `QTimer` laisse
+  Python traiter Ctrl+C. Dire « stop » n'arrête que la tâche en cours.
 
 ## Conventions
 

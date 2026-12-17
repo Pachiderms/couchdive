@@ -1,49 +1,14 @@
-"""Garde-fous : arrêt d'urgence (double Échap) et filtrage des actions sensibles."""
+"""Garde-fous : filtrage des actions sensibles (l'arrêt d'urgence est dans stop.py)."""
 
 from __future__ import annotations
 
-import threading
-import time
 from enum import Enum
 
 from couchdive.agent.actions import Click, Hotkey, Step, TypeText
 from couchdive.perception.uia import UIElement, foreground_process_name
 
-LLKHF_INJECTED = 0x10   # drapeau Windows : touche simulée par un programme
-
-
-class KillSwitch:
-    """Double Échap (< 0,4 s) => stop_event. Ignore les touches simulées par l'agent lui-même."""
-
-    def __init__(self, stop_event: threading.Event, window_s: float = 0.4):
-        from pynput import keyboard
-
-        self.stop_event = stop_event
-        self.window_s = window_s
-        self._last_esc = 0.0
-        self._keyboard = keyboard
-        self._listener = keyboard.Listener(
-            on_press=self._on_press,
-            win32_event_filter=self._filter,
-        )
-
-    def _filter(self, msg, data):
-        # Renvoyer False : la touche va quand même au système, mais _on_press ne la voit pas.
-        # Ainsi un Échap tapé par l'agent ne déclenche pas l'arrêt d'urgence.
-        if data.flags & LLKHF_INJECTED:
-            return False
-        return True
-
-    def _on_press(self, key):
-        if key == self._keyboard.Key.esc:
-            now = time.perf_counter()
-            if now - self._last_esc < self.window_s:
-                self.stop_event.set()
-            self._last_esc = now
-
-    def start(self) -> None:
-        self._listener.daemon = True
-        self._listener.start()
+# Le double Échap (KillSwitch) est dans control/stop.py ; ré-exporté ici.
+from couchdive.control.stop import KillSwitch  # noqa: E402,F401
 
 
 class Decision(str, Enum):

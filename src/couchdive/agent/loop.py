@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import time
 import uuid
 
 from couchdive.agent.actions import Done, ParseError, Point, Say, Step, parse_step
@@ -43,17 +44,43 @@ class Agent:
     def ask_confirmation(self, what: str) -> bool:
         self.speaker.say(f"Je m'apprête à faire : {what}. Je confirme ?")
         self.overlay.set_status.emit(f"Confirmation demandée : {what}  (dis « oui »)")
-        try:
-            answer = self.user_inputs.get(timeout=self.cfg.safety.confirm_timeout_s)
-        except queue.Empty:
-            return False
-        return any(w in answer.lower() for w in YES_WORDS)
+        deadline = time.perf_counter() + self.cfg.safety.confirm_timeout_s
+        while time.perf_counter() < deadline:
+            if self.stop_event.is_set():
+                return False
+            try:
+                answer = self.user_inputs.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            return any(w in answer.lower() for w in YES_WORDS)
+        return False
+
+    def _complete(self, messages) -> tuple[str, float] | None:
+        """Appel au modèle dans un thread : l'arrêt d'urgence n'attend pas la réponse.
+
+        Renvoie None si l'arrêt a été demandé pendant l'appel.
+        """
+        box: dict = {}
+
+        def call() -> None:
+            try:
+                box["out"] = self.model.complete(messages)
+            except BaseException as e:      # remonté dans le thread de l'agent
+                box["err"] = e
+
+        th = threading.Thread(target=call, daemon=True, name="ModelCall")
+        th.start()
+        while th.is_alive():
+            if self.stop_event.wait(0.05):
+                return None
+        if "err" in box:
+            raise box["err"]
+        return box["out"]
 
     # --- boucle -----------------------------------------------------------------
     def run_task(self, goal: str) -> str:
         from couchdive.utils.metrics import Timer
 
-        self.stop_event.clear()
         task_id = uuid.uuid4().hex[:8]
         history: list[str] = []
         self.overlay.set_status.emit(f"Tâche : {goal}")
@@ -82,7 +109,10 @@ class Agent:
             messages = build_messages(goal, history, frame, elements,
                                       self.cfg.model.coord_mode, self.cfg.agent.history_steps,
                                       self.cfg.perception.jpeg_quality)
-            raw, model_s = self.model.complete(messages)
+            out = self._complete(messages)
+            if out is None:
+                return self._finish("Arrêté.")
+            raw, model_s = out
             t.lap()
             try:
                 step: Step = parse_step(raw)
@@ -103,6 +133,9 @@ class Agent:
                 history.append(f"{i}: dit « {a.text} »")
                 continue
 
+            if self.stop_event.is_set():
+                return self._finish("Arrêté.")
+
             # 5. Garde-fous
             decision, reason = self.safety.check(step, elements)
             if decision == Decision.BLOCK:
@@ -110,6 +143,8 @@ class Agent:
                 self.speaker.say(f"Action bloquée : {reason}.")
                 return self._finish("Tâche interrompue par sécurité.")
             if decision == Decision.CONFIRM and not self.ask_confirmation(reason):
+                if self.stop_event.is_set():
+                    return self._finish("Arrêté.")
                 history.append(f"{i}: l'utilisateur a refusé : {reason}.")
                 self.speaker.say("D'accord, je ne le fais pas.")
                 continue
@@ -131,7 +166,8 @@ class Agent:
             exec_s = t.lap()
 
             # 7. Attendre que l'écran se stabilise (la vérification se fait à l'étape suivante)
-            self.capture.wait_until_settled(frame, self.cfg.agent.settle_timeout_s)
+            self.capture.wait_until_settled(frame, self.cfg.agent.settle_timeout_s,
+                                            stop_event=self.stop_event)
             settle_s = t.lap()
 
             if ok:

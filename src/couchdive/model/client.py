@@ -8,8 +8,12 @@ from openai import OpenAI
 
 
 class ModelClient:
-    def __init__(self, base_url: str, name: str, temperature: float = 0.0, max_tokens: int = 256):
-        self.client = OpenAI(base_url=base_url, api_key="local")  # clé ignorée en local
+    def __init__(self, base_url: str, name: str, temperature: float = 0.0, max_tokens: int = 256,
+                 timeout_s: float = 60.0):
+        # Pas de nouvelles tentatives automatiques : un serveur bloqué ne doit pas
+        # retenir l'agent plusieurs minutes.
+        self.client = OpenAI(base_url=base_url, api_key="local",  # clé ignorée en local
+                             timeout=timeout_s, max_retries=0)
         self.name = name
         self.temperature = temperature
         self.max_tokens = max_tokens

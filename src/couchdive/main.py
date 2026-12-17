@@ -6,14 +6,19 @@ Threads :
 - VoiceListener  : micro -> texte -> user_inputs
 - ConsoleInput   : clavier (terminal) -> user_inputs
 - Speaker        : synthèse vocale
-- KillSwitch     : double Échap -> stop_event
+- KillSwitch     : double Échap -> arrêt d'urgence (voir control/stop.py)
+
+Arrêt : double Échap, Ctrl+C ou Ctrl+Pause arrêtent tout le processus. Si l'arrêt
+propre traîne plus de `safety.hard_exit_after_s` secondes, le processus est tué.
 """
 
 from __future__ import annotations
 
 import argparse
 import ctypes
+import os
 import queue
+import signal
 import sys
 import threading
 
@@ -39,10 +44,13 @@ def console_input(user_inputs: queue.Queue) -> None:
             user_inputs.put(line)
 
 
-def orchestrator(agent, user_inputs: queue.Queue, speaker) -> None:
-    speaker.say("Prêt.")
-    while True:
-        goal = user_inputs.get()
+def orchestrator(agent, user_inputs: queue.Queue, speaker, stop_event: threading.Event) -> None:
+    speaker.say("Prêt. Double Échap ou Ctrl+C pour arrêter.")
+    while not stop_event.is_set():
+        try:
+            goal = user_inputs.get(timeout=0.2)
+        except queue.Empty:
+            continue
         try:
             agent.run_task(goal)
         except Exception as e:      # une tâche qui plante ne doit pas tuer l'agent
@@ -61,7 +69,8 @@ def main() -> None:
     from couchdive.agent.loop import Agent
     from couchdive.config import load_config
     from couchdive.control.executor import Executor
-    from couchdive.control.safety import KillSwitch, SafetyGate
+    from couchdive.control.safety import SafetyGate
+    from couchdive.control.stop import KillSwitch, Shutdown
     from couchdive.model.client import ModelClient
     from couchdive.perception.screen import ScreenCapture
     from couchdive.perception.uia import UIAReader
@@ -75,7 +84,7 @@ def main() -> None:
         cfg.overlay.enabled = False
 
     model = ModelClient(cfg.model.base_url, cfg.model.name,
-                        cfg.model.temperature, cfg.model.max_tokens)
+                        cfg.model.temperature, cfg.model.max_tokens, cfg.model.timeout_s)
     if not model.healthcheck():
         sys.exit(f"Serveur de modèle injoignable sur {cfg.model.base_url}. "
                  "Lance d'abord scripts/start_llama_server.ps1")
@@ -83,6 +92,15 @@ def main() -> None:
     user_inputs: queue.Queue[str] = queue.Queue()
     stop_event = threading.Event()
     mute_event = threading.Event()
+
+    # Arrêt d'urgence en premier : actif avant tout le reste.
+    shutdown = Shutdown(stop_event, grace_s=cfg.safety.hard_exit_after_s)
+    signal.signal(signal.SIGINT, lambda *_: shutdown.trigger("Ctrl+C"))
+    if hasattr(signal, "SIGBREAK"):                       # Ctrl+Pause sous Windows
+        signal.signal(signal.SIGBREAK, lambda *_: shutdown.trigger("Ctrl+Pause"))
+    executor = Executor(cfg.model.coord_mode, cfg.agent.mouse_move_duration_s, stop_event)
+    shutdown.on_stop(executor.release_all)
+    KillSwitch(lambda: shutdown.trigger("double Échap"), ignore=executor.is_injecting).start()
 
     speaker = Speaker(mute_event, cfg.voice.tts_engine)
     speaker.start()
@@ -96,8 +114,6 @@ def main() -> None:
                                  v.vad_aggressiveness, v.silence_ms)
         listener.start()
 
-    KillSwitch(stop_event).start()
-
     # Overlay (thread principal)
     app = None
     if cfg.overlay.enabled:
@@ -107,6 +123,12 @@ def main() -> None:
         bridge = OverlayBridge()
         overlay_widget = Overlay(bridge)
         overlay_widget.show()
+        # Qt bloque le thread principal : sans ce minuteur, Python ne traiterait jamais
+        # Ctrl+C. Il sert aussi à fermer Qt quand l'arrêt est demandé d'un autre thread.
+        from PyQt6.QtCore import QTimer
+        watchdog = QTimer()
+        watchdog.timeout.connect(lambda: app.quit() if stop_event.is_set() else None)
+        watchdog.start(100)
     else:
         from couchdive.ui.null_bridge import NullBridge
         bridge = NullBridge()
@@ -116,7 +138,7 @@ def main() -> None:
         model=model,
         capture=ScreenCapture(cfg.perception.monitor, cfg.perception.max_width),
         uia=UIAReader(cfg.perception.uia_max_elements) if cfg.perception.use_uia else None,
-        executor=Executor(cfg.model.coord_mode, cfg.agent.mouse_move_duration_s),
+        executor=executor,
         safety=SafetyGate(cfg.safety.confirm_keywords, cfg.safety.app_whitelist,
                           cfg.safety.app_blacklist),
         overlay=bridge,
@@ -129,12 +151,21 @@ def main() -> None:
 
     threading.Thread(target=console_input, args=(user_inputs,), daemon=True,
                      name="ConsoleInput").start()
-    threading.Thread(target=orchestrator, args=(agent, user_inputs, speaker), daemon=True,
-                     name="Orchestrator").start()
+    threading.Thread(target=orchestrator, args=(agent, user_inputs, speaker, stop_event),
+                     daemon=True, name="Orchestrator").start()
 
     if app is not None:
-        sys.exit(app.exec())
-    threading.Event().wait()      # sans overlay : on attend indéfiniment (Ctrl+C pour quitter)
+        app.exec()
+    else:
+        # Attente par tranches : une attente sans délai ne laisse pas passer Ctrl+C
+        # sous Windows.
+        while not stop_event.wait(0.2):
+            pass
+    stop_event.set()
+    print("[arrêt] agent arrêté.", flush=True)
+    # Sortie immédiate : les threads (micro, modèle, synthèse vocale) ne doivent pas
+    # pouvoir retenir le processus.
+    os._exit(0)
 
 
 if __name__ == "__main__":

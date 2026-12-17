@@ -33,7 +33,7 @@ class Overlay(QWidget):
         self.setGeometry(screen.geometry())
 
         self.target: tuple[float, float, str] | None = None
-        self.status = "Prêt — parle ou tape une commande. Double Échap = stop."
+        self.status = "Prêt — parle ou tape une commande. Double Échap ou Ctrl+C = arrêt."
         self._fade = QTimer(self, singleShot=True, interval=1500)
         self._fade.timeout.connect(self._clear)
 

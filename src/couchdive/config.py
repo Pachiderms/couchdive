@@ -15,6 +15,7 @@ class ModelCfg(BaseModel):
     temperature: float = 0.0
     max_tokens: int = 256
     coord_mode: Literal["norm1000", "pixel"] = "norm1000"
+    timeout_s: float = 60.0
 
 
 class PerceptionCfg(BaseModel):
@@ -48,6 +49,7 @@ class SafetyCfg(BaseModel):
     app_whitelist: list[str] = []
     app_blacklist: list[str] = []
     confirm_timeout_s: float = 15
+    hard_exit_after_s: float = 2.0
 
 
 class OverlayCfg(BaseModel):

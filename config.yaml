@@ -9,6 +9,7 @@ model:
   #   norm1000 -> 0..1000 relatif à l'image (famille Qwen3-VL / GUI-Owl)
   #   pixel    -> pixels de l'image envoyée (famille Qwen2.5-VL / UI-TARS-1.5)
   coord_mode: norm1000
+  timeout_s: 60            # délai max d'une réponse du modèle (s)
 
 perception:
   monitor: 0
@@ -40,6 +41,7 @@ safety:
   app_whitelist: []        # ex: [notepad.exe, chrome.exe] ; vide = toutes les applis
   app_blacklist: [keepass.exe, 1password.exe, bitwarden.exe]
   confirm_timeout_s: 15
+  hard_exit_after_s: 2     # double Échap / Ctrl+C : arrêt forcé si l'arrêt propre traîne
 
 overlay:
   enabled: true
