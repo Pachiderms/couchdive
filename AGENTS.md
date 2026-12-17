@@ -129,7 +129,7 @@ pouvoir se mesurer :
 
 ## Conventions
 
-- Python ≥ 3.11, `from __future__ import annotations`, modèles pydantic v2.
+- Python 3.12 à 3.14 (`.python-version` : 3.14), `from __future__ import annotations`, modèles pydantic v2.
 - Commentaires, docstrings et messages à l'utilisateur en français.
 - Toute nouvelle action passe par `agent/actions.py` (schéma + parseur), le
   prompt de `agent/prompts.py` et les garde-fous de `control/safety.py`.
