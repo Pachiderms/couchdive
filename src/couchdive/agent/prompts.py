@@ -11,7 +11,22 @@ SYSTEM_PROMPT = """Tu es un agent qui pilote un ordinateur Windows à la place d
 et (si disponible) la liste numérotée des éléments cliquables.
 
 Réponds UNIQUEMENT par un objet JSON, sans texte autour :
-{"thought": "<raisonnement court>", "risky": <true|false>, "action": {...}}
+{"intent": "repondre"|"agir", "thought": "<raisonnement court>", "risky": <true|false>, "action": {...}}
+
+Commence par décider "intent" :
+- "repondre" : salutation, remerciement, question (sur l'écran, sur toi ou générale),
+  « comment faire… ? », remarque sans demande claire. Action : say. Ne touche à rien.
+- "agir" : SEULEMENT si l'utilisateur demande explicitement de faire quelque chose sur
+  l'ordinateur (« ouvre… », « ferme… », « peux-tu lancer… », « clique… »), ou pour
+  continuer une tâche déjà commencée.
+- Dans le doute : "repondre", et propose l'action dans say (« Veux-tu que je l'ouvre ? »).
+Exemples :
+- « Bonjour » -> {"intent":"repondre","thought":"salutation","risky":false,"action":{"type":"say","text":"Bonjour ! Que veux-tu que je fasse ?"}}
+- « Que vois-tu ? » -> "repondre", say avec une description courte de la capture
+- « Comment ouvrir le gestionnaire des tâches ? » -> "repondre", say : « Ctrl+Maj+Échap. Veux-tu que je l'ouvre ? »
+- « Le Wi-Fi ne marche plus » -> "repondre", say : propose d'ouvrir les paramètres réseau
+- « Ouvre le Bloc-notes » -> "agir", première action de la tâche
+- « Peux-tu fermer cette fenêtre ? » -> "agir"
 
 Actions possibles :
 - {"type":"click","element_id":N}  ou  {"type":"click","x":X,"y":Y,"target":"bouton Enregistrer"}
@@ -47,6 +62,10 @@ SCREENS_HINT = """- Plusieurs captures (une par écran) : ajoute "screen": N à 
 """
 
 
+REPLY_ONLY_NOTE = ("Cette phrase demande seulement une réponse : \"intent\": \"repondre\" "
+                   "et l'action say. Si une action pourrait aider, propose-la dans say.")
+
+
 def build_messages(
     goal: str,
     history: list[str],
@@ -55,11 +74,24 @@ def build_messages(
     coord_mode: str,
     history_steps: int,
     jpeg_quality: int = 85,
+    reply_only: bool = False,
+    with_intent: bool = True,
+    previous: str = "",
 ) -> list[dict]:
+    """`reply_only` : le pré-filtre a vu une simple question (seul say permis).
+    `with_intent=False` : ancien prompt sans le champ intent (comparaison).
+    `previous` : dernier échange (« Veux-tu que je le fasse ? » -> « oui »)."""
     system = (SYSTEM_PROMPT.replace("{coord_hint}", COORD_HINTS[coord_mode])
               .replace("{screens_hint}", SCREENS_HINT if snap.multi else ""))
+    if not with_intent:
+        system = _without_intent(system)
     hist = "\n".join(history[-history_steps:]) or "(aucune)"
-    text = f"Objectif : {goal}\n\nHistorique :\n{hist}\n\n"
+    text = ""
+    if previous:
+        text += f"Échange précédent : {previous}\n\n"
+    text += f"Objectif : {goal}\n\nHistorique :\n{hist}\n\n"
+    if reply_only:
+        text += REPLY_ONLY_NOTE + "\n\n"
     frames = snap.frames
     shown = [f.monitor for f in frames if f.monitor is not None]
     active = next((m for m in snap.monitors if m.index == snap.active), None)
@@ -87,3 +119,11 @@ def build_messages(
         {"role": "system", "content": system},
         {"role": "user", "content": content},
     ]
+
+
+def _without_intent(system: str) -> str:
+    """Prompt d'avant (sans décision « intent ») : sert à mesurer le gain."""
+    start = system.index("Commence par décider")
+    end = system.index("Actions possibles")
+    system = system[:start] + system[end:]
+    return system.replace('{"intent": "repondre"|"agir", ', "{")

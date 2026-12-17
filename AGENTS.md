@@ -46,6 +46,8 @@ src/couchdive/
   agent/actions.py      schéma JSON des actions + parse_step()
   agent/prompts.py      prompt système et messages multimodaux
   agent/grounding.py    précision des clics : zoom, aimantation UIA, lecture d'un point
+  agent/intent.py       répondre ou agir : pré-filtre sans modèle, schéma JSON imposé
+  eval_intent.py        jeu de 40 phrases « répondre ou agir » (tasks.ps1 eval-intent)
   calibrate.py          mesure de la précision (tasks.ps1 calibrate)
   perception/screen.py  capture dxcam par écran (Snapshot), redimensionnement, stabilité
   perception/monitors.py écrans, disposition du bureau virtuel, choix (tasks.ps1 monitors)
@@ -87,6 +89,7 @@ uv run couchdive --no-overlay       # sans Qt
 python scripts/check_vram.py [--watch]
 .\tasks.ps1 monitors               # numéros, tailles et positions des écrans
 .\tasks.ps1 calibrate              # précision des clics (mire ; -Screen : vrai écran)
+.\tasks.ps1 eval-intent -Model     # répondre ou agir : 40 phrases contre le serveur
 ```
 
 ## Testé ou non testé : toujours le dire
@@ -150,6 +153,13 @@ pouvoir se mesurer :
   `Frame.to_desktop()` fait la conversion ; les éléments UIA y sont déjà. Les
   écrans sont numérotés à partir de 1 (`tasks.ps1 monitors`), et le champ
   `screen` des actions désigne l'écran des coordonnées (sinon : l'écran actif).
+- **Répondre ou agir** : le modèle commence par `"intent"` (schéma JSON imposé via
+  `response_format`, `model.structured_output`). Le pré-filtre `agent/intent.py`
+  (`agent.intent_prefilter`) réserve les salutations et questions évidentes à
+  `say` : la machine ne peut pas bouger. `intent: repondre` suivi d'une action
+  n'est jamais exécuté. Dans le doute, répondre et proposer ; un « oui » à une
+  proposition reprend la demande précédente. Mesure tout changement avec
+  `tasks.ps1 eval-intent -Model`, et ajoute la phrase fautive au jeu d'évaluation.
 - **Fin de tâche** : `say` et `done` terminent la tâche (une seule réponse).
   Réponse illisible : au plus `MAX_PARSE_RETRIES` réessais, puis fin avec un
   message clair ; même action `MAX_REPEATS` fois d'affilée : fin (`agent/loop.py`).

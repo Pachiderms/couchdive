@@ -91,7 +91,8 @@ def main() -> None:
         cfg.overlay.enabled = False
 
     model = ModelClient(cfg.model.base_url, cfg.model.name,
-                        cfg.model.temperature, cfg.model.max_tokens, cfg.model.timeout_s)
+                        cfg.model.temperature, cfg.model.max_tokens, cfg.model.timeout_s,
+                        cfg.model.structured_output)
     if not model.healthcheck():
         sys.exit(f"Serveur de modèle injoignable sur {cfg.model.base_url}. "
                  "Lance d'abord scripts/start_llama_server.ps1")

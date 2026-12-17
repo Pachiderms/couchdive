@@ -1,0 +1,175 @@
+"""Répondre ou agir ? Pré-filtre sans modèle et schéma de sortie contraint.
+
+Trois étages, du moins cher au plus cher :
+
+1. `classify()` : règles sur la phrase, sans modèle (< 1 ms). Elle ne tranche que
+   les cas évidents : salutation, remerciement, question sans verbe d'action
+   (« que vois-tu ? », « quelle heure est-il ? »). Verdict « repondre » : l'agent
+   n'a alors droit qu'à `say`, la machine ne peut pas bouger. Ordre explicite
+   (« ouvre… », « peux-tu fermer… ») : « agir ». Le reste : « incertain », le
+   modèle décide.
+2. Le modèle commence sa réponse par `"intent": "repondre" | "agir"` (imposé par
+   le schéma JSON, voir `step_schema()`), avant de choisir l'action : il se
+   prononce d'abord, dans le même appel.
+3. Garde-fou de cohérence dans la boucle : « repondre » suivi d'une action qui
+   touche la machine n'est pas exécuté.
+
+Dans le doute, on répond (et le modèle peut proposer « Veux-tu que je le fasse ? »).
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+from couchdive.agent import actions as A
+
+# --- pré-filtre -------------------------------------------------------------------
+
+def _norm(text: str) -> str:
+    t = unicodedata.normalize("NFD", text.lower())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    t = t.replace("’", "'")
+    t = re.sub(r"[,;:«»\"()]", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+GREETINGS = ("bonjour", "bonsoir", "salut", "coucou", "hello", "hey", "yo", "merci",
+             "bonne nuit", "au revoir", "a plus", "ca va", "comment ca va", "comment vas-tu",
+             "comment vas tu", "bien joue", "super", "parfait", "genial", "d'accord",
+             "ok merci", "c'est bon")
+
+# Verbes qui demandent de faire quelque chose sur l'ordinateur (formes sans accents :
+# impératif, infinitif, 2e personne). Liste volontairement large : un faux « agir »
+# ne fait que laisser le modèle décider ; un faux « repondre » l'empêcherait d'agir.
+ACTION_STEMS = (
+    "ouvr", "ferm", "cliqu", "lanc", "demarr", "tap", "ecri", "saisi", "cherch",
+    "recherch", "trouv", "va ", "vas ", "aller", "allez", "met", "mets", "envoi",
+    "envoy", "supprim", "efface", "copi", "coll", "coupe", "enregistr", "sauvegard",
+    "telecharg", "install", "desinstall", "affich", "montr", "fai", "fais", "active",
+    "desactiv", "regl", "mont", "baiss", "jou", "met en pause", "pause", "reduis",
+    "redui", "agrandi", "deplac", "selectionn", "fais defiler", "defil", "scroll",
+    "rempli", "ajout", "cree", "creer", "renomm", "imprim", "etein", "redemarr",
+    "connect", "deconnect", "navigu", "retourn", "reviens", "revien", "quitt",
+    "minimis", "maximis", "zoom", "change", "modifi", "rafraichi", "actualis",
+    "valid", "annul", "coch", "decoch", "glisse", "lis-moi", "lis moi", "pointe",
+    "remplace", "trie", "range", "partag", "reponds a", "repond a", "transfer",
+    "colle", "monte le son", "baisse le son", "coupe le son", "joue", "ecoute",
+)
+
+POLITE_REQUEST = re.compile(
+    r"^(est-ce que |est ce que )?(tu peux|peux-tu|peux tu|pourrais-tu|pourrais tu|"
+    r"tu pourrais|pouvez-vous|pouvez vous|j'aimerais que tu|je voudrais que tu|"
+    r"je veux que tu|il faut|faudrait|merci de|stp|s'il te plait)\b")
+
+QUESTION_START = re.compile(
+    r"^(que |qu'|quel|quelle|quels|quelles|qui |quoi|pourquoi|comment |combien|ou |"
+    r"quand |est-ce|est ce|tu vois|vois-tu|vois tu|tu sais|sais-tu|sais tu|"
+    r"c'est quoi|explique|dis-moi|dis moi|raconte|a quoi|y a-t-il|y a t il|il y a)")
+
+# Questions d'information pure : ce qui suit est l'objet de la question, même s'il
+# contient un mot comme « Enregistrer » (« tu vois le bouton Enregistrer ? »).
+INFO_QUESTION = re.compile(
+    r"^(tu vois|vois-tu|vois tu|est-ce que tu vois|il y a|y a-t-il|y a t il|quel |quelle |"
+    r"quels |quelles |quel'|combien|qui |qu'est-ce qui|c'est quoi|pourquoi|ou est|ou sont|"
+    r"a quoi sert|que vois|qu'y a-t-il|qu'est-ce que c'est)")
+
+# Questions sur la façon de faire : « comment ouvrir X ? » demande une explication.
+HOW_TO = re.compile(r"^(comment (on |je |faire|fait-on|fait on|est-ce qu'on|puis-je)|"
+                    r"comment [a-z'-]+(er|ir|re|oir)\b|c'est comment)")
+
+# Demande polie d'information : « peux-tu me dire / m'expliquer… »
+INFO_REQUEST = re.compile(r"\b(me dire|m'expliquer|me rappeler|m'indiquer|me decrire|"
+                          r"me raconter|me donner l'heure)\b")
+
+
+def _has_action_verb(t: str) -> bool:
+    words = t.split()
+    head = " ".join(words[:6]) + " "
+    return any(re.search(rf"(^|\s|'){re.escape(stem)}", head) for stem in ACTION_STEMS)
+
+
+def classify(text: str) -> tuple[str, str]:
+    """(« repondre » | « agir » | « incertain », raison courte). Sans modèle."""
+    t = _norm(text)
+    if not t:
+        return "repondre", "vide"
+    core = t.rstrip(" ?!.")
+    if core in GREETINGS or any(core.startswith(g + " ") and len(core) <= len(g) + 12
+                                for g in GREETINGS if g not in ("super", "parfait", "ok merci")):
+        return "repondre", "salutation"
+    # Plusieurs phrases dont une suivante commence par un ordre (« … ? Ferme-la ») :
+    # on laisse le modèle juger l'ensemble.
+    parts = [p.strip() for p in re.split(r"[?.!]+", t) if p.strip()]
+    if len(parts) > 1 and any(_has_action_verb(p) and not QUESTION_START.match(p)
+                              for p in parts[1:]):
+        return "incertain", "question suivie d'un ordre"
+    if POLITE_REQUEST.match(t):
+        if INFO_REQUEST.search(t[:60]):
+            return "repondre", "demande d'information"
+        return ("agir", "demande polie") if _has_action_verb(t[:80]) else ("incertain", "demande")
+    if HOW_TO.match(t):
+        return "repondre", "question « comment faire »"
+    if INFO_QUESTION.match(t):
+        return "repondre", "question d'information"
+    if QUESTION_START.match(t) or t.endswith("?"):
+        # « Qu'est-ce que tu attends pour ouvrir… ? » reste ambigu : on laisse le modèle.
+        rest = re.sub(QUESTION_START, "", t, count=1)
+        if _has_action_verb(rest[:60]) and not rest.startswith(("tu vois", "on voit")):
+            return "incertain", "question avec verbe d'action"
+        return "repondre", "question"
+    if _has_action_verb(t):
+        return "agir", "verbe d'action"
+    return "incertain", "aucune règle"
+
+
+# --- schéma JSON contraint (llama-server : response_format json_schema) -----------
+
+ACTION_MODELS = {"click": A.Click, "type": A.TypeText, "hotkey": A.Hotkey,
+                 "scroll": A.Scroll, "point": A.Point, "wait": A.Wait,
+                 "say": A.Say, "done": A.Done}
+REPLY_TYPES = ("say", "done")
+MACHINE_TYPES = tuple(k for k in ACTION_MODELS if k not in REPLY_TYPES)
+
+
+def _clean(schema):
+    """Retire titres et valeurs par défaut (inutiles pour la grammaire)."""
+    if isinstance(schema, dict):
+        return {k: _clean(v) for k, v in schema.items() if k not in ("title", "default")}
+    if isinstance(schema, list):
+        return [_clean(v) for v in schema]
+    return schema
+
+
+def step_schema(reply_only: bool = False) -> dict:
+    """Schéma d'une réponse : intent en premier, puis thought, risky, action.
+
+    `reply_only` : seule l'action `say` est permise (le pré-filtre a vu une simple
+    question) : la machine ne peut pas bouger, quoi que réponde le modèle.
+    """
+    types = ("say",) if reply_only else tuple(ACTION_MODELS)
+    variants = [_clean(ACTION_MODELS[t].model_json_schema()) for t in types]
+    action = variants[0] if len(variants) == 1 else {"anyOf": variants}
+    return {
+        "type": "object",
+        "properties": {
+            "intent": {"type": "string", "enum": ["repondre"] if reply_only
+                       else ["repondre", "agir"]},
+            "thought": {"type": "string"},
+            "risky": {"type": "boolean"},
+            "action": action,
+        },
+        "required": ["intent", "thought", "risky", "action"],
+        "additionalProperties": False,
+    }
+
+
+def response_format(reply_only: bool = False) -> dict:
+    """Paramètre `response_format` de l'API compatible OpenAI (llama-server)."""
+    return {"type": "json_schema",
+            "json_schema": {"name": "etape", "strict": True,
+                            "schema": step_schema(reply_only)}}
+
+
+def acts_on_machine(action) -> bool:
+    return getattr(action, "type", "") in MACHINE_TYPES

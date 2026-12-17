@@ -17,6 +17,7 @@ import uuid
 from dataclasses import dataclass
 
 from couchdive.agent.actions import Click, Done, ParseError, Point, Say, Step, parse_step
+from couchdive.agent.intent import acts_on_machine, classify, response_format
 from couchdive.agent.grounding import (
     element_under,
     refine_with_zoom,
@@ -54,6 +55,10 @@ class Agent:
         self.user_inputs = user_inputs
         self.stop_event = stop_event
         self.speech_started = speech_started
+        # Dernier échange, pour comprendre un « oui » après « Veux-tu que je le fasse ? »
+        self._goal = ""
+        self._last_goal = ""
+        self._last_reply = ""
 
     # --- interactions utilisateur ----------------------------------------------
     def _poll_user(self) -> str | None:
@@ -76,7 +81,8 @@ class Agent:
             return any(w in answer.lower() for w in YES_WORDS)
         return False
 
-    def _complete(self, messages) -> tuple[str, float] | None:
+    def _complete(self, messages, response_format: dict | None = None
+                  ) -> tuple[str, float] | None:
         """Appel au modèle dans un thread : l'arrêt d'urgence n'attend pas la réponse.
 
         Renvoie None si l'arrêt a été demandé pendant l'appel.
@@ -85,7 +91,10 @@ class Agent:
 
         def call() -> None:
             try:
-                box["out"] = self.model.complete(messages)
+                if response_format is not None:
+                    box["out"] = self.model.complete(messages, response_format=response_format)
+                else:
+                    box["out"] = self.model.complete(messages)
             except BaseException as e:      # remonté dans le thread de l'agent
                 box["err"] = e
 
@@ -108,6 +117,23 @@ class Agent:
         last_action, repeats = "", 0
         last_click: tuple[int, int, str] | None = None   # x, y, cible du dernier clic
         dup_retries = 0
+        intent_retries = 0
+        previous = ""
+        if self._last_reply:
+            previous = f"l'utilisateur a dit « {self._last_goal} », tu as répondu « {self._last_reply} »"
+        self._goal = goal
+
+        # Répondre ou agir ? Pré-filtre sans modèle pour les cas évidents.
+        verdict, why = (classify(goal) if self.cfg.agent.intent_prefilter
+                        else ("incertain", "pré-filtre désactivé"))
+        if self._last_reply.rstrip().endswith("?") and any(
+                goal.lower().strip(" .!") == w for w in YES_WORDS):
+            # « oui » à une proposition : on reprend la demande précédente.
+            goal = (f"{self._last_goal}\n(Tu as proposé : « {self._last_reply} » ; "
+                    f"l'utilisateur a répondu « {goal} » : fais-le.)")
+            verdict, why = "agir", "accord à une proposition"
+        reply_only = verdict == "repondre"
+        fmt = response_format(reply_only) if self.cfg.model.structured_output else None
         self.overlay.set_status.emit(f"Tâche : {goal}")
 
         for i in range(self.cfg.agent.max_steps):
@@ -133,8 +159,9 @@ class Agent:
             # 3. Décider
             messages = build_messages(goal, history, snap, elements,
                                       self.cfg.model.coord_mode, self.cfg.agent.history_steps,
-                                      self.cfg.perception.jpeg_quality)
-            out = self._complete(messages)
+                                      self.cfg.perception.jpeg_quality,
+                                      reply_only=reply_only, previous=previous)
+            out = self._complete(messages, fmt)
             if out is None:
                 return self._finish("Arrêté.")
             raw, model_s = out
@@ -162,6 +189,19 @@ class Agent:
                 return self._finish(a.summary or "C'est fait.")
             if isinstance(a, Say):
                 return self._finish(a.text)
+
+            # Le modèle a dit « repondre » (ou le pré-filtre l'a décidé) mais propose
+            # une action sur la machine : on ne l'exécute pas.
+            if acts_on_machine(a) and (reply_only or step.intent == "repondre"):
+                intent_retries += 1
+                self.metrics.log(task_id=task_id, step=i, capture_s=capture_s, uia_s=uia_s,
+                                 model_s=round(model_s, 3), action="intent_mismatch", ok=False)
+                if intent_retries > 1:
+                    return self._finish("Je ne suis pas sûr de devoir agir. "
+                                        "Veux-tu que je le fasse ?")
+                history.append(f"{i}: tu as choisi de répondre : utilise l'action say, "
+                               "sans toucher à l'ordinateur.")
+                continue
 
             # Même action renvoyée plusieurs fois d'affilée : on arrête de tourner en rond.
             key = a.model_dump_json(exclude_none=True)
@@ -323,6 +363,7 @@ class Agent:
         return "Je n'ai pas compris la réponse du modèle. Peux-tu reformuler ?"
 
     def _finish(self, message: str) -> str:
+        self._last_goal, self._last_reply = self._goal, message
         self.speaker.say(message)
         self.overlay.clear.emit()
         self.overlay.set_status.emit(f"Prêt — {message}")

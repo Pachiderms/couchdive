@@ -153,7 +153,7 @@ def test_boucle_resout_la_cible_et_confirme():
         def __init__(self):
             self.n = 0
 
-        def complete(self, msgs):
+        def complete(self, msgs, response_format=None):
             self.n += 1
             if self.n == 1:   # clic par coordonnées près du bouton « Envoyer » (norm1000)
                 return json.dumps({"thought": "envoyer", "action": {
@@ -353,7 +353,7 @@ def test_boucle_redemande_un_clic_duplique():
     seen = []
 
     class M:
-        def complete(self, msgs):
+        def complete(self, msgs, response_format=None):
             seen.append(msgs[1]["content"][0]["text"])
             return json.dumps({"action": next(replies)}), 0.01
 
