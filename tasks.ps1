@@ -17,7 +17,7 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet("help", "sync", "test", "run", "run-voice", "run-no-overlay",
-                 "mic", "stt-test", "monitors", "calibrate", "eval-intent", "stats", "server", "vram", "clean")]
+                 "mic", "stt-test", "monitors", "calibrate", "eval-intent", "stats", "replay", "server", "vram", "clean")]
     [string]$Task = "help",
     [string]$Config = "config.yaml",
     [string]$LlamaDir = "~/llama.cpp",          # chemin dans WSL2
@@ -31,6 +31,8 @@ param(
     [string]$Size = "",                         # tâche calibrate : taille de la mire, ex. 1920x1080
     [switch]$Zoom,                              # tâche calibrate : mesure aussi le zoom
     [switch]$Model,                             # tâche eval-intent : interroge aussi le serveur
+    [string]$File = "",                         # tâche replay : échange de logs\debug\steps (défaut : le dernier)
+    [int]$Repeat = 1,                           # tâche replay : nombre de rejeux
     [string]$Since = "",                        # tâche stats : "2026-12-17 16:35" (lignes à partir de)
     [string]$Models = "",                       # tâche calibrate : "url,mode[,align] url,mode…" (séparés par des espaces)
     [string]$Whisper = "",                      # tâche stt-test : "small,medium,large-v3-turbo"
@@ -65,6 +67,7 @@ switch ($Task) {
         Write-Host "  calibrate       Précision des clics (mire) ; -Screen, -Zoom, -Models url,mode,..."
         Write-Host "  eval-intent     Répondre ou agir : 40 phrases ; -Model : avec le serveur"
         Write-Host "  stats           Taux de réussite et latences ; -Since 'AAAA-MM-JJ HH:MM'"
+        Write-Host "  replay          Rejoue une étape enregistrée (image + texte) ; -File, -Repeat"
         Write-Host "  server          Lance llama-server dans WSL2 (port $Port)"
         Write-Host "  vram            Affiche l'occupation de la VRAM"
         Write-Host "  clean           Supprime .venv, caches et journaux"
@@ -90,6 +93,11 @@ switch ($Task) {
         $statArgs = @("run", "python", "-m", "couchdive.utils.stats", "--config", $Config)
         if ($Since) { $statArgs += @("--since", $Since) }
         Invoke-Checked "uv" $statArgs
+    }
+    "replay" {
+        $repArgs = @("run", "python", "-m", "couchdive.utils.replay", "--config", $Config, "--show", "--n", "$Repeat")
+        if ($File) { $repArgs += $File }
+        Invoke-Checked "uv" $repArgs
     }
     "calibrate" {
         $calArgs = @("run", "python", "-m", "couchdive.calibrate", "--config", $Config)

@@ -37,6 +37,8 @@ NOT_EXECUTED = {
     "parse_error": "réponse illisible (pas de JSON valide)",
     "intent_mismatch": "« repondre » annoncé mais action proposée : non exécutée",
     "duplicate": "mêmes coordonnées que le clic précédent pour une autre cible",
+    "done_sans_preuve": "« déjà fait » affirmé sans action ni preuve : redemandé",
+    "cible_differente": "point tombé sur un autre élément que la cible annoncée",
     "toggle_guard": "même action juste après un changement (bascule) : redemandée",
     "noeffect_guard": "même clic juste après un clic sans effet : autre cible demandée",
 }

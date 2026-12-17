@@ -172,3 +172,33 @@ archivé : ses 51 lignes sont récentes (« ? » = lignes non exécutées).
 - **Boucles** : le même clic sans effet, renvoyé tel quel, finissait en « je
   tourne en rond ». Il est maintenant refusé une fois avec la consigne de viser
   autrement (`noeffect_guard`).
+
+## États affirmés à tort (17/12, après la PR 24)
+
+Signalé : « on se trouve dans le dossier Téléchargements » (l'Explorateur était sur
+Accueil), « la musique est déjà en pause » (elle jouait), 4 propositions « clic sur
+Envoyer des commentaires » pendant « ouvre les téléchargements », « Allait. » pris pour
+une consigne, « Non, on ne se trouve pas… » traité comme une nouvelle tâche.
+
+Constaté dans le code : l'ordre pouvait finir par `done` à la première étape sans rien
+faire ; le titre de la fenêtre active était dans la liste, mais rien ne disait qu'il
+fait foi ; aucun état de lecture n'était lu ; un « oui » était cherché comme
+sous-chaîne. Hypothèses non vérifiées (à confirmer avec le rejeu) : texte illisible
+dans l'image réduite (2560 -> 1280 px), lecteur sur l'autre écran, bouton « Pause »
+compris comme « en pause », point qui tombe sur le bouton de commentaires.
+
+Correctifs : section « État lu par Windows » en tête du texte ; règles « sources de
+vérité » et « jamais déjà fait sans preuve » ; `done` sans action à la 1re étape d'un
+ordre redemandé une fois ; action `media` (pause/lecture/suivant/précédent par
+Windows) ; raccourcis `shell:downloads`… pour l'Explorateur ; clic à confirmer sur une
+autre cible renvoyé au modèle ; mot isolé ignoré ; correction reprise ; enregistrement
+de chaque étape et `tasks.ps1 replay`.
+
+À vérifier sous Windows :
+1. Explorateur sur Accueil, « ouvre les téléchargements » : le dossier s'ouvre
+   (ctrl+l, shell:downloads) au lieu de « c'est déjà fait ».
+2. Spotify ou YouTube en lecture, « mets la musique en pause » : pause (action media) ;
+   le redire : « déjà en pause », sans relancer.
+3. Dire un mot isolé : « Je n'ai pas compris » sans appel au modèle.
+4. Après une fausse réponse, « Non, … » : la demande est reprise et vérifiée.
+5. `.\tasks.ps1 replay` : rejoue la dernière étape (image + texte affichés).

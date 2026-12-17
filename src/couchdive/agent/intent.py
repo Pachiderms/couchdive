@@ -213,3 +213,56 @@ def wants_to_open(*texts: str) -> bool:
     """
     t = _norm(" ".join(x for x in texts if x))
     return any(re.search(rf"(^|\s|'){stem}", t) for stem in OPEN_STEMS)
+
+
+# --- oui / non, corrections, bruit ------------------------------------------------
+
+YES_PHRASES = ("oui", "ouais", "vas-y", "vas y", "ok", "okay", "confirme", "je confirme",
+               "d'accord", "daccord", "yes", "bien sur", "fais-le", "fais le", "c'est bon")
+NO_PHRASES = ("non", "nan", "no", "annule", "pas maintenant", "laisse tomber", "surtout pas",
+              "ne le fais pas", "arrete")
+CORRECTION_START = re.compile(
+    r"^(non|mais non|nan|pas du tout|c'est faux|faux|tu te trompes|ce n'est pas|c'est pas|"
+    r"on (ne )?(se trouve|est) pas|ca n'a pas|ca a pas|rien n'a|il ne s'est rien)\b")
+# Mots seuls qui sont de vraies consignes ou réponses (le reste, seul, est du bruit)
+SHORT_COMMANDS = {"pause", "lecture", "play", "suivant", "precedent", "stop", "arrete",
+                  "aide", "continue", "reprends", "annule", "plus", "moins", "silence"}
+
+
+def _has_phrase(t: str, phrases) -> bool:
+    return any(re.search(rf"(^|[\s,.!?]){re.escape(p)}($|[\s,.!?])", t) for p in phrases)
+
+
+def answer_kind(text: str) -> str:
+    """Réponse à une confirmation : « oui », « non » ou « autre ».
+
+    Par mots entiers : avant, « ok » était cherché comme sous-chaîne. Une phrase qui
+    n'est ni oui ni non vaut refus (la sécurité d'abord)."""
+    t = _norm(text).strip(" .!?")
+    if not t:
+        return "autre"
+    if _has_phrase(t, NO_PHRASES) or t.startswith("ne ") or " pas " in f" {t} ":
+        return "non"
+    if _has_phrase(t, YES_PHRASES):
+        return "oui"
+    return "autre"
+
+
+def is_correction(text: str) -> bool:
+    """« Non, on ne se trouve pas dans les téléchargements » : l'utilisateur conteste
+    la réponse précédente (et n'a pas seulement dit « non »)."""
+    t = _norm(text).strip(" .!?")
+    return bool(CORRECTION_START.match(t)) and len(t.split()) >= 3
+
+
+def is_noise(text: str) -> bool:
+    """Phrase d'un seul mot hors des consignes connues (« Allait. ») : souvent une
+    transcription ratée ; elle ne doit ni lancer une tâche ni valoir réponse."""
+    t = _norm(text).strip(" .!?,")
+    words = t.split()
+    if len(words) != 1:
+        return False
+    w = words[0]
+    if w in SHORT_COMMANDS or w in GREETINGS or _has_phrase(t, YES_PHRASES + NO_PHRASES):
+        return False
+    return not _has_action_verb(t)

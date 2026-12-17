@@ -299,7 +299,7 @@ def test_clic_sans_effet_repete_est_redirige_une_fois():
     model = Model(("clic", PLAY), ("encore", PLAY), ("encore", PLAY),
                   ("fini", {"type": "done"}))
     a, ex, met = agent(model, Capture(SettleResult(), SettleResult()))
-    a.run_task("x")
+    a.run_task("fais la tâche")
     assert len(ex.done) == 2
     assert "aucun changement visible" in model.texts[1]
     assert "Vise autrement" in model.texts[2]
@@ -434,7 +434,7 @@ def test_erreur_d_execution_journalisee():
     model = Model(("clic", PLAY), ("ok", {"type": "done"}))
     a, _, met = agent(model)
     a.executor = Boom()
-    a.run_task("x")
+    a.run_task("fais la tâche")
     assert met.rows[0]["ok"] is False and met.rows[0]["error"] == "RuntimeError: pynput HS"
 
 
@@ -554,7 +554,7 @@ def test_survol_ne_declenche_pas_la_garde_des_bascules():
     """Un clic tombé à côté (simple survol) peut être retenté tout de suite."""
     model = Model(("clic", PLAY), ("encore", PLAY), ("fini", {"type": "done"}))
     a, ex, _ = agent(model, Capture(HOVER, CHANGED))
-    a.run_task("x")
+    a.run_task("fais la tâche")
     assert len(ex.done) == 2
 
 
@@ -665,7 +665,7 @@ def test_uia_lit_la_fenetre_cible_et_pas_le_terminal():
     spy = UiaSpy([])
     model = Model(("ok", {"type": "done"}))
     a, _, _ = agent(model, uia=spy, windows=OwnTerminal(wins()))
-    a.run_task("x")
+    a.run_task("la suite")
     assert spy.hwnds == [101]                 # la plus haute fenêtre, pas le terminal
 
 
