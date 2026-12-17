@@ -240,6 +240,28 @@ def is_terminal_process(name: str) -> bool:
     return (name or "").lower() in TERMINAL_PROCS
 
 
+# Parents de l'agent dont les fenêtres sont les siennes : lanceurs et consoles.
+LAUNCHER_PROCS = TERMINAL_PROCS | {"uv.exe", "uvx.exe", "python.exe", "pythonw.exe",
+                                   "py.exe", "bash.exe", "sh.exe", "wsl.exe"}
+
+
+def agent_ancestors(parents: list[tuple[int, str]]) -> set[int]:
+    """Parents (du plus proche au plus lointain) retenus comme « l'agent » : on
+    remonte tant que ce sont des lanceurs ou des consoles, et on s'arrête au premier
+    autre processus.
+
+    Constaté le 17/12 : PowerShell lancé du menu Démarrer a pour parent explorer.exe.
+    Tous les parents étaient retenus : TOUTES les fenêtres de l'Explorateur étaient
+    prises pour celles de l'agent et retirées de la liste. Le modèle ne voyait donc
+    jamais l'Explorateur ouvert, et cherchait « Téléchargements » dans Firefox."""
+    out: set[int] = set()
+    for pid, name in parents:
+        if (name or "").lower() not in LAUNCHER_PROCS:
+            break
+        out.add(pid)
+    return out
+
+
 # --- Windows (ctypes) -----------------------------------------------------------------
 
 SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE = 3, 6, 9
@@ -330,7 +352,13 @@ class WindowManager:
             try:
                 import psutil
 
-                pids |= {p.pid for p in psutil.Process().parents()}
+                chain = []
+                for p in psutil.Process().parents():
+                    try:
+                        chain.append((p.pid, p.name()))
+                    except Exception:
+                        break
+                pids |= agent_ancestors(chain)
             except Exception:
                 pass
             self._own_pids = pids
@@ -419,5 +447,22 @@ class WindowManager:
                     user32.SetForegroundWindow(h)
                 finally:
                     user32.keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0)
+            if int(user32.GetForegroundWindow() or 0) != h:
+                # Dernier recours : rattacher l'entrée du fil de la fenêtre au premier plan
+                # (souvent le terminal de l'agent) à celui de la cible, le temps du changement.
+                kernel32 = ctypes.windll.kernel32
+                fg = user32.GetForegroundWindow()
+                fg_thread = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+                me = kernel32.GetCurrentThreadId()
+                target = user32.GetWindowThreadProcessId(h, None)
+                attached = [t for t in {fg_thread, target} if t and t != me
+                            and user32.AttachThreadInput(me, t, True)]
+                try:
+                    user32.BringWindowToTop(h)
+                    user32.SetForegroundWindow(h)
+                    user32.SetFocus(h)
+                finally:
+                    for t in attached:
+                        user32.AttachThreadInput(me, t, False)
         else:
             raise ValueError(f"opération inconnue : {op}")

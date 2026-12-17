@@ -60,6 +60,14 @@ class MediaAction(BaseModel):
     app: str = ""
 
 
+class OpenFolder(BaseModel):
+    """Ouvre un dossier dans l'Explorateur (`control/folders.py`) : dossier connu
+    (Téléchargements, Documents, Bureau…, « explorateur » = Accueil) ou chemin complet.
+    Réutilise une fenêtre de l'Explorateur déjà ouverte. N'ouvre jamais un fichier."""
+    type: Literal["open_folder"]
+    folder: str
+
+
 class TypeText(BaseModel):
     type: Literal["type"]
     text: str
@@ -104,7 +112,7 @@ class Done(BaseModel):
 
 
 Action = Annotated[
-    Union[Click, DoubleClick, WindowAction, MediaAction, TypeText, Hotkey, Scroll, Point, Wait, Say, Done],
+    Union[Click, DoubleClick, WindowAction, MediaAction, OpenFolder, TypeText, Hotkey, Scroll, Point, Wait, Say, Done],
     Field(discriminator="type"),
 ]
 

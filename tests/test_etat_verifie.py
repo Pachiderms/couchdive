@@ -74,7 +74,7 @@ def test_etat_lu_par_windows_dans_le_prompt():
     system, text = msgs[0]["content"], msgs[1]["content"][0]["text"]
     assert text.index("État lu par Windows") < text.index("Capture")
     assert "SOURCES DE VÉRITÉ" in system and "« Pause » est affiché PENDANT" in system
-    assert "shell:downloads" in system and '"type":"media"' in system
+    assert '"type":"open_folder"' in system and '"type":"media"' in system
 
 
 def test_cible_differente():
@@ -212,3 +212,99 @@ def test_enregistrement_et_rejeu(tmp_path):
     assert url == msgs[1]["content"][1]["image_url"]["url"]       # image identique
     assert data["response_format"] == {"type": "json_schema"} and data["goal"] == "ouvre"
     assert "Objectif : ouvre" in user_text(data)
+
+
+# --- dossiers et Explorateur (17/12, après la PR 28) -----------------------------------
+
+def test_parents_de_l_agent_sans_l_explorateur():
+    from couchdive.control.windows import agent_ancestors
+
+    # PowerShell lancé du menu Démarrer : son parent est explorer.exe, qui ne doit pas
+    # être pris pour l'agent (toutes les fenêtres de l'Explorateur disparaissaient).
+    chain = [(10, "uv.exe"), (11, "powershell.exe"), (12, "explorer.exe"), (13, "winlogon.exe")]
+    assert agent_ancestors(chain) == {10, 11}
+    assert agent_ancestors([(5, "explorer.exe"), (6, "uv.exe")]) == set()
+    assert agent_ancestors([(7, "WindowsTerminal.exe")]) == {7}
+
+
+def test_resolution_des_dossiers():
+    from couchdive.control.folders import resolve_folder
+
+    assert resolve_folder("Téléchargements")[:2] == ("shell:Downloads", "Téléchargements")
+    assert resolve_folder("le dossier des téléchargements")[0] == "shell:Downloads"
+    assert resolve_folder("Documents")[1] == "Documents"
+    assert resolve_folder("explorateur de fichiers")[1] == "Accueil"
+    assert resolve_folder(r"C:\Users\moi\Projets")[1] == "Projets"
+    assert resolve_folder("truc")[2].startswith("dossier inconnu")
+    assert resolve_folder("")[2]
+
+
+def test_verification_dossier_ouvert():
+    from couchdive.control.folders import folder_outcome
+
+    ok, text = folder_outcome("Téléchargements",
+                              [WinInfo(1, "Téléchargements", "explorer.exe")])
+    assert ok and "Téléchargements" in text
+    ok, text = folder_outcome("Téléchargements", [WinInfo(1, "Accueil", "explorer.exe")])
+    assert not ok and "Accueil" in text
+    assert "aucun Explorateur ouvert" in folder_outcome("Bureau", [])[1]
+
+
+def test_reponse_contredite_par_la_liste_des_fenetres():
+    from couchdive.agent.loop import claims_absent_window
+
+    ws = number([WinInfo(4, "Vidéo - YouTube", "firefox.exe", active=True)])
+    assert "explorer.exe" in claims_absent_window(
+        "L'explorateur de fichiers est déjà ouvert et au premier plan.", ws)
+    assert claims_absent_window("L'explorateur est ouvert.",
+                                ws + [WinInfo(5, "Accueil", "explorer.exe")]) == ""
+    assert claims_absent_window("C'est fait.", ws) == ""
+
+
+class Folders:
+    def __init__(self, wins_after):
+        self.opened, self.wins_after = [], wins_after
+
+    def open(self, target, prefer=None):
+        self.opened.append(target)
+        return "nouvelle"
+
+
+class _WinsAfter(_Wins):
+    """La liste change après l'ouverture du dossier."""
+
+    def __init__(self, before, after, folders):
+        super().__init__(before)
+        self.after, self.folders = after, folders
+
+    def list(self):
+        return self.after if self.folders.opened else self.ws
+
+
+def test_deja_ouvert_faux_puis_ouverture_du_dossier():
+    """Cas réel : Firefox au premier plan, aucun Explorateur ; « L'Explorateur est déjà
+    ouvert » est refusé, puis open_folder ouvre Téléchargements sans clavier."""
+    before = number([WinInfo(4, "Vidéo - YouTube", "firefox.exe", active=True)])
+    after = before + [WinInfo(9, "Téléchargements", "explorer.exe")]
+    folders = Folders(after)
+    model = Model(("déjà", {"type": "say", "text": "L'explorateur de fichiers est déjà ouvert "
+                                                   "et au premier plan."}),
+                  ("ouvrir", {"type": "open_folder", "folder": "Téléchargements"}),
+                  ("ok", {"type": "done", "summary": "Téléchargements ouvert."}))
+    a, ex, met = agent(model, windows=_WinsAfter(before, after, folders))
+    a.folders = folders
+    assert a.run_task("va dans les téléchargements") == "Téléchargements ouvert."
+    assert folders.opened == ["shell:Downloads"] and ex.done == []
+    assert "aucune fenêtre explorer.exe" in model.texts[1]
+    assert "Explorateur ouvert sur « Téléchargements »" in model.texts[2]
+    assert [r["action"] for r in met.rows] == ["contradiction", "open_folder"]
+
+
+def test_dossier_inconnu_n_ouvre_rien():
+    folders = Folders([])
+    model = Model(("ouvrir", {"type": "open_folder", "folder": "truc"}),
+                  ("ok", {"type": "say", "text": "Quel dossier ?"}))
+    a, _, _ = agent(model, windows=_Wins([]))
+    a.folders = folders
+    a.run_task("ouvre le dossier truc")
+    assert folders.opened == [] and "dossier inconnu" in model.texts[1]

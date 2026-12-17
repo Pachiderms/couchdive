@@ -65,7 +65,7 @@ def test_schema_intent_en_premier():
     assert s["properties"]["intent"]["enum"] == ["repondre", "agir"]
     types = [v["properties"]["type"].get("const") or v["properties"]["type"]["enum"][0]
              for v in s["properties"]["action"]["anyOf"]]
-    assert set(types) == {"click", "double_click", "window", "media", "type", "hotkey", "scroll",
+    assert set(types) == {"click", "double_click", "window", "media", "open_folder", "type", "hotkey", "scroll",
                           "point", "wait", "say", "done"}
     assert '"title": "' not in json.dumps(s)          # aucun titre pydantic
     window = next(v for v in s["properties"]["action"]["anyOf"]

@@ -21,7 +21,8 @@ import uuid
 from dataclasses import dataclass
 
 from couchdive.agent.actions import (
-    Click, DoubleClick, Done, Hotkey, MediaAction, ParseError, Point, Say, Step, WindowAction,
+    Click, DoubleClick, Done, Hotkey, MediaAction, OpenFolder, ParseError, Point, Say, Step,
+    WindowAction,
     parse_step,
 )
 from couchdive.agent.intent import (
@@ -48,6 +49,32 @@ MAX_TOGGLE_RETRIES = 1    # même clic juste après un changement visible : rede
 MAX_NOEFFECT_RETRIES = 1  # même clic juste après un clic sans effet : redemandes
 MAX_UNPROVEN_DONE = 1     # ordre déclaré « déjà fait » sans aucune action : redemandes
 MAX_MISMATCH_RETRIES = 2  # point qui tombe sur un autre élément que la cible annoncée
+MAX_CONTRADICTIONS = 2    # réponse contredite par la liste des fenêtres : redemandes
+
+# Applications citées dans une réponse -> processus attendu dans la liste des fenêtres
+APP_PROCESSES = {
+    "explorateur": "explorer.exe", "firefox": "firefox.exe", "chrome": "chrome.exe",
+    "edge": "msedge.exe", "bloc-notes": "notepad.exe", "bloc notes": "notepad.exe",
+    "word": "winword.exe", "excel": "excel.exe", "spotify": "spotify.exe",
+    "paint": "mspaint.exe", "calculatrice": "calculatorapp.exe",
+}
+OPEN_CLAIMS = ("deja ouvert", "est ouvert", "au premier plan", "deja affiche", "on se trouve",
+               "on est dans", "est affiche", "deja lance")
+
+
+def claims_absent_window(text: str, wins: list) -> str:
+    """Raison si `text` dit qu'une application est ouverte alors que la liste des
+    fenêtres n'en a aucune, sinon ""."""
+    t = unicodedata.normalize("NFD", (text or "").lower())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    if not any(c in t for c in OPEN_CLAIMS):
+        return ""
+    procs = {(getattr(w, "process", "") or "").lower() for w in wins}
+    for name, proc in APP_PROCESSES.items():
+        if re.search(rf"\b{re.escape(name)}", t) and proc not in procs:
+            return (f"tu dis que « {name} » est ouvert, mais la liste des fenêtres n'a aucune "
+                    f"fenêtre {proc}")
+    return ""
 # Raccourcis qui basculent un état (lecture/pause, son) : les refaire annule l'effet.
 TOGGLE_KEYS = {"space", "k", "m", "media_play_pause", "media_volume_mute"}
 
@@ -91,7 +118,7 @@ class Agent:
     def __init__(self, cfg: Config, model, capture, uia, executor, safety,
                  overlay, speaker, metrics, user_inputs: queue.Queue,
                  stop_event: threading.Event, speech_started: threading.Event | None,
-                 windows=None, media=None):
+                 windows=None, media=None, folders=None):
         self.cfg = cfg
         self.model, self.capture, self.uia = model, capture, uia
         self.executor, self.safety = executor, safety
@@ -101,6 +128,7 @@ class Agent:
         self.speech_started = speech_started
         self.windows = windows            # control.windows.WindowManager (ou None)
         self.media = media                # perception.media.MediaReader (ou None)
+        self.folders = folders            # control.folders.FolderOpener (ou None)
         self._task: dict = {}
         # Dernier échange, pour comprendre un « oui » après « Veux-tu que je le fasse ? »
         self._goal = ""
@@ -172,6 +200,7 @@ class Agent:
         toggle_retries = 0
         noeffect_retries = 0
         unproven_done = 0
+        contradiction_retries = 0
         mismatch_retries = 0
         last_unchanged = ""          # dernière action exécutée sans aucun effet visible
         last_exec: tuple[str, bool] | None = None   # (action, écran changé) de la dernière exécution
@@ -283,6 +312,22 @@ class Agent:
             # 4. Réponses sans effet sur la machine : elles terminent la tâche
             #    (réponse, question ou information pour l'utilisateur, qui répondra
             #    par une nouvelle consigne).
+            # Réponse qui contredit la liste des fenêtres (constaté le 17/12 :
+            # « l'Explorateur est déjà ouvert et au premier plan » sans aucune fenêtre
+            # explorer.exe) : refusée, avec la contradiction, quel que soit le moment.
+            if (isinstance(a, (Done, Say)) and not reply_only and self.windows is not None
+                    and contradiction_retries < MAX_CONTRADICTIONS):
+                text = a.summary if isinstance(a, Done) else a.text
+                wrong = claims_absent_window(text, wins)
+                if wrong:
+                    contradiction_retries += 1
+                    history.append(f"{i}: non accepté : {wrong}. Fais l'action demandée "
+                                   "(open_folder pour un dossier ou l'Explorateur).")
+                    self.metrics.log(task_id=task_id, step=i, capture_s=capture_s,
+                                     uia_s=uia_s, model_s=round(model_s, 3),
+                                     action="contradiction", ok=False, media_s=media_s,
+                                     error=wrong[:200])
+                    continue
             if isinstance(a, Done):
                 # Ordre déclaré « déjà fait » sans rien avoir fait (constaté le 17/12 :
                 # « on se trouve dans Téléchargements » alors que l'Explorateur était sur
@@ -393,6 +438,21 @@ class Agent:
 
             # Action média : session choisie dans l'état lu par Windows. Déjà dans l'état
             # demandé (pause sur une musique en pause) : rien à faire, et on le dit.
+            # Dossier à ouvrir : résolu avant les garde-fous (nom connu ou chemin).
+            folder = None
+            if isinstance(a, OpenFolder):
+                from couchdive.control.folders import resolve_folder
+
+                target_path, label, err = resolve_folder(a.folder)
+                if err or self.folders is None:
+                    history.append(f"{i}: open_folder impossible : "
+                                   f"{err or 'ouverture de dossier indisponible'}.")
+                    self.metrics.log(task_id=task_id, step=i, capture_s=capture_s,
+                                     uia_s=uia_s, model_s=round(model_s, 3),
+                                     action="open_folder", ok=False, observed="introuvable",
+                                     error=(err or "indisponible")[:200], media_s=media_s)
+                    continue
+                folder = (target_path, label)
             msel = None
             if isinstance(a, MediaAction):
                 from couchdive.perception.media import already_done, choose_session
@@ -494,7 +554,8 @@ class Agent:
             blocked = self._agent_window_in_the_way(a, pos)
             if blocked:
                 history.append(f"{i}: non exécuté : {blocked}. Mets d'abord la bonne fenêtre "
-                               "au premier plan (action window focus) ou ouvre-la.")
+                               "au premier plan (action window focus) ou ouvre-la ; pour un "
+                               "dossier, utilise open_folder (sans clavier).")
                 self.metrics.log(task_id=task_id, step=i, capture_s=capture_s, uia_s=uia_s,
                                  model_s=round(model_s, 3), action="terminal_agent",
                                  ok=False, error=blocked[:200], media_s=media_s, **uia_info)
@@ -502,6 +563,9 @@ class Agent:
             try:
                 if choice is not None:
                     self.windows.apply(a.op, choice.win)
+                elif folder is not None:
+                    self.folders.open(folder[0], [w.hwnd for w in wins
+                                                  if (w.process or "") == "explorer.exe"])
                 elif msel is not None:
                     media_after = self.media.apply(a.op, msel)
                 else:
@@ -541,6 +605,19 @@ class Agent:
                 ok = ok and done_ok
                 if not done_ok:
                     error = text
+            if folder is not None and ok:
+                from couchdive.control.folders import folder_outcome
+
+                done_ok, text = folder_outcome(folder[1], self._list_windows())
+                for _ in range(10):          # l'Explorateur peut mettre ~1 s à s'afficher
+                    if done_ok or self.stop_event.wait(0.2):
+                        break
+                    done_ok, text = folder_outcome(folder[1], self._list_windows())
+                observed = f"{text} ; {observed}"
+                ok = done_ok
+                if not done_ok:
+                    error = text
+                    history.append(f"{i}: open_folder sans l'effet attendu : {text}")
             if msel is not None and ok:
                 from couchdive.perception.media import check_outcome as media_outcome
 

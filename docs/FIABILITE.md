@@ -223,3 +223,25 @@ une application déjà ouverte : window focus ».
 À vérifier sous Windows : au démarrage, la ligne « [fenêtres] terminal de l'agent : […] »
 donne un numéro ; « ouvre l'explorateur » puis « va dans les téléchargements » ouvre un
 seul Explorateur et y tape ctrl+l / shell:downloads ; rien n'apparaît dans le terminal.
+
+## Explorateur invisible pour l'agent (17/12, après la PR 28)
+
+Signalé : « l'Explorateur est déjà ouvert et au premier plan » alors que Firefox était
+devant ; « je tourne en rond » ; « Téléchargements » cherché dans Firefox alors que
+l'Explorateur venait d'être ouvert.
+
+Mesuré dans l'étape enregistrée (`20261217-230548-…-e0.json`) : la liste des fenêtres
+envoyée au modèle ne contenait AUCUN Explorateur. Cause (déduite du code) : les
+fenêtres de l'agent étaient reconnues par ses processus parents, tous. PowerShell
+lancé du menu Démarrer a pour parent explorer.exe : toutes les fenêtres de
+l'Explorateur étaient retirées de la liste (depuis la PR 22).
+
+Correctifs : seuls les lanceurs et consoles comptent comme parents de l'agent
+(`agent_ancestors`) ; action `open_folder` (dossier connu ou chemin, fenêtre de
+l'Explorateur réutilisée, sinon explorer.exe ; jamais de fichier ni de programme),
+vérifiée dans la liste des fenêtres ; réponse contredite par la liste refusée
+(`contradiction`) ; mise au premier plan plus sûre (AttachThreadInput).
+
+À vérifier sous Windows : l'Explorateur apparaît dans la liste (fichier .json de
+`logs/debug/steps`) ; « va dans les téléchargements », Firefox devant : un seul
+Explorateur, sur Téléchargements, sans frappe.

@@ -80,6 +80,7 @@ def main() -> None:
     from couchdive.control.stop import KillSwitch, Shutdown
     from couchdive.control.windows import WindowManager
     from couchdive.model.client import ModelClient
+    from couchdive.control.folders import FolderOpener
     from couchdive.perception.media import MediaReader
     from couchdive.perception.screen import ScreenCapture
     from couchdive.perception.uia import UIAReader
@@ -158,6 +159,7 @@ def main() -> None:
                               cfg.perception.align),
         uia=UIAReader(cfg.perception.uia_max_elements, cfg.perception.uia_time_budget_s) if cfg.perception.use_uia else None,
         windows=wm,
+        folders=FolderOpener(),
         media=(MediaReader(cfg.perception.media_timeout_s)
                if cfg.perception.read_media else None),
         executor=executor,
