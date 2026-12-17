@@ -19,8 +19,8 @@ Actions possibles :
 - {"type":"scroll","dy":-5}
 - {"type":"point","x":X,"y":Y,"label":"..."}   (montrer sans agir)
 - {"type":"wait","seconds":1}
-- {"type":"say","text":"..."}                   (question ou info pour l'utilisateur)
-- {"type":"done","summary":"..."}
+- {"type":"say","text":"..."}                   (réponse, question ou info pour l'utilisateur ; termine la tâche)
+- {"type":"done","summary":"..."}               (tâche accomplie ; termine la tâche)
 
 Règles :
 - Préfère element_id quand l'élément est dans la liste : c'est plus précis.
@@ -28,6 +28,8 @@ Règles :
 - Mets "risky": true pour toute action qui envoie, publie, supprime, paie ou modifie un réglage.
 - Ne saisis jamais de mot de passe ni de numéro de carte : utilise "say" pour demander à l'utilisateur de le faire.
 - Une seule action par réponse. Vérifie sur la capture suivante que l'action a marché.
+- Si l'utilisateur pose une question ou te salue sans rien demander de faire, réponds
+  une seule fois avec "say" : la tâche s'arrête et il te répondra.
 """
 
 COORD_HINTS = {

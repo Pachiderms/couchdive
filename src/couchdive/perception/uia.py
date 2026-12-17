@@ -43,13 +43,21 @@ def foreground_process_name() -> str:
 
 class UIAReader:
     def __init__(self, max_elements: int = 80, time_budget_s: float = 0.25):
-        from pywinauto import Desktop  # Windows uniquement
-
-        self.desktop = Desktop(backend="uia")
+        # pywinauto est importé au premier `snapshot()`, donc dans le thread de l'agent :
+        # COM y est initialisé en mode MTA, sans conflit avec Qt (STA dans le thread
+        # principal), ce qui évite l'avertissement « Revert to STA COM threading mode ».
+        self.desktop = None
         self.max_elements = max_elements
         self.time_budget_s = time_budget_s   # l'arbre UIA peut être lent : on coupe
 
     def snapshot(self) -> list[UIElement]:
+        try:
+            if self.desktop is None:
+                from pywinauto import Desktop  # Windows uniquement
+
+                self.desktop = Desktop(backend="uia")
+        except Exception:
+            return []
         t0 = time.perf_counter()
         try:
             hwnd = ctypes.windll.user32.GetForegroundWindow()
