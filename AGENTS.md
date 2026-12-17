@@ -207,6 +207,9 @@ pouvoir se mesurer :
   avant de rendre la main, et la liste revenait vide sur Chrome ou l'Explorateur.
   Liste vide : le prompt demande x et y, sans element_id. `uia_n`, `uia_status`
   et `hit` (élément sous le clic) sont dans `logs/steps.csv`.
+- **Terminal de l'agent au premier plan** (commande tapée) : UIA lit la plus
+  haute des autres fenêtres (`Agent._target_window`), et une frappe la met
+  d'abord au premier plan ; sinon les touches iraient dans le terminal.
 - **Qt exige le thread principal** : l'overlay tourne dans `main()`, l'agent
   dans un thread à part. Passe par les signaux de `OverlayBridge`.
 - **Arrêt d'urgence** : double Échap, Ctrl+C et Ctrl+Pause arrêtent **tout le

@@ -50,7 +50,7 @@ eval-intent: ## Répondre ou agir : jeu de 40 phrases (MODEL=1 : interroge aussi
 	$(UV) run python -m couchdive.eval_intent --config $(CONFIG) $(if $(MODEL),--model)
 
 stats: ## Taux de réussite et latences (logs/tasks.csv, logs/steps.csv)
-	$(UV) run python -m couchdive.utils.stats --config $(CONFIG)
+	$(UV) run python -m couchdive.utils.stats --config $(CONFIG) $(if $(SINCE),--since "$(SINCE)")
 
 server: ## Lance llama-server (WSL2/Linux), port 8080 par défaut
 	$(LLAMA_BIN) -hf $(HF_MODEL) --host $(HOST) --port $(PORT) $(SERVER_FLAGS)

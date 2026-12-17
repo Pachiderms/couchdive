@@ -38,6 +38,7 @@ NOT_EXECUTED = {
     "intent_mismatch": "« repondre » annoncé mais action proposée : non exécutée",
     "duplicate": "mêmes coordonnées que le clic précédent pour une autre cible",
     "toggle_guard": "même action juste après un changement (bascule) : redemandée",
+    "noeffect_guard": "même clic juste après un clic sans effet : autre cible demandée",
 }
 
 # Colonnes ajoutées avec l'attente de stabilité : absentes d'un journal plus ancien.
@@ -99,15 +100,31 @@ def _on_element(steps: list[dict]) -> tuple[int, int] | None:
     return sum(1 for s in clicks if s.get("hit")), len(clicks)
 
 
+def since(rows: list[dict], start: str) -> list[dict]:
+    """Lignes dont la date (colonne ts, « AAAA-MM-JJ HH:MM:SS ») est >= `start`.
+    `start` peut être tronqué : « 2026-12-17 16:35 » ou « 2026-12-17 »."""
+    return [r for r in rows if (r.get("ts") or "") >= start] if start else rows
+
+
+def examples(tasks: list[dict], outcome: str, n: int = 6) -> list[str]:
+    """Dernières phrases des tâches terminées par `outcome` (pour comprendre pourquoi)."""
+    return [t.get("goal", "")[:80] for t in tasks if t.get("outcome") == outcome][-n:]
+
+
 def main() -> None:
     from couchdive.config import load_config
 
     ap = argparse.ArgumentParser(description="Résumé de logs/tasks.csv et logs/steps.csv")
     ap.add_argument("--config", default="config.yaml")
+    ap.add_argument("--since", default="", metavar="'AAAA-MM-JJ HH:MM'",
+                    help="ne compte que les lignes à partir de cette date (ex. après une mise à jour)")
     args = ap.parse_args()
     cfg = load_config(args.config)
     tasks_path = Path(cfg.metrics.tasks_csv_path)
-    r = summarize(_read(tasks_path), _read(Path(cfg.metrics.csv_path)))
+    tasks = since(_read(tasks_path), args.since)
+    r = summarize(tasks, since(_read(Path(cfg.metrics.csv_path)), args.since))
+    if args.since:
+        print(f"Depuis {args.since}.")
     if not tasks_path.exists():
         print(f"{tasks_path} absent : aucune tâche lancée depuis la mise à jour. Lance "
               "l'agent (tasks.ps1 run), fais quelques tâches, puis relance stats.")
@@ -136,6 +153,12 @@ def main() -> None:
         print("\nRéponses non exécutées :")
         for k, v in sorted(r["not_executed"].items()):
             print(f"  {k:<16}{v:>4}  {NOT_EXECUTED[k]}")
+    for outcome, label in (("loop", "en boucle"), ("say", "finies par une simple réponse")):
+        ex = examples(tasks, outcome)
+        if ex:
+            print(f"\nDernières tâches {label} :")
+            for g in ex:
+                print(f"  - {g}")
     if r["observed"]:
         print("\nRésultat observé après les actions : "
               + ", ".join(f"{k} {v}" for k, v in sorted(r["observed"].items())))

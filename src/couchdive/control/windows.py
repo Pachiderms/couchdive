@@ -297,6 +297,15 @@ class WindowManager:
         user32.EnumWindows(proto(visit), 0)      # ordre d'empilement, du haut vers le bas
         return out
 
+    def foreground_is_own(self) -> bool:
+        """Le premier plan est-il une fenêtre de l'agent (terminal où l'on tape) ?"""
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
+        return pid.value in self.own_pids()
+
     def state(self, hwnd: int) -> tuple[bool, bool, bool, bool]:
         """(existe, réduite, agrandie, au premier plan)."""
         user32 = ctypes.windll.user32

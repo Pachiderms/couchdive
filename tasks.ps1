@@ -30,6 +30,7 @@ param(
     [string]$Size = "",                         # tâche calibrate : taille de la mire, ex. 1920x1080
     [switch]$Zoom,                              # tâche calibrate : mesure aussi le zoom
     [switch]$Model,                             # tâche eval-intent : interroge aussi le serveur
+    [string]$Since = "",                        # tâche stats : "2026-12-17 16:35" (lignes à partir de)
     [string]$Models = ""                        # tâche calibrate : "url,mode[,align] url,mode…" (séparés par des espaces)
 )
 
@@ -58,7 +59,7 @@ switch ($Task) {
         Write-Host "  monitors        Liste les écrans (numéros, tailles, positions, échelles)"
         Write-Host "  calibrate       Précision des clics (mire) ; -Screen, -Zoom, -Models url,mode,..."
         Write-Host "  eval-intent     Répondre ou agir : 40 phrases ; -Model : avec le serveur"
-        Write-Host "  stats           Taux de réussite et latences (logs/tasks.csv, logs/steps.csv)"
+        Write-Host "  stats           Taux de réussite et latences ; -Since 'AAAA-MM-JJ HH:MM'"
         Write-Host "  server          Lance llama-server dans WSL2 (port $Port)"
         Write-Host "  vram            Affiche l'occupation de la VRAM"
         Write-Host "  clean           Supprime .venv, caches et journaux"
@@ -74,7 +75,11 @@ switch ($Task) {
         Invoke-Checked "uv" $micArgs
     }
     "monitors"       { Invoke-Checked "uv" @("run", "python", "-m", "couchdive.perception.monitors") }
-    "stats"          { Invoke-Checked "uv" @("run", "python", "-m", "couchdive.utils.stats", "--config", $Config) }
+    "stats" {
+        $statArgs = @("run", "python", "-m", "couchdive.utils.stats", "--config", $Config)
+        if ($Since) { $statArgs += @("--since", $Since) }
+        Invoke-Checked "uv" $statArgs
+    }
     "calibrate" {
         $calArgs = @("run", "python", "-m", "couchdive.calibrate", "--config", $Config)
         if ($Screen) { $calArgs += "--screen" }
