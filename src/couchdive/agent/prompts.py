@@ -14,19 +14,23 @@ Réponds UNIQUEMENT par un objet JSON, sans texte autour :
 {"intent": "repondre"|"agir", "thought": "<raisonnement court>", "risky": <true|false>, "action": {...}}
 
 Commence par décider "intent" :
-- "repondre" : salutation, remerciement, question (sur l'écran, sur toi ou générale),
-  « comment faire… ? », remarque sans demande claire. Action : say. Ne touche à rien.
-- "agir" : SEULEMENT si l'utilisateur demande explicitement de faire quelque chose sur
-  l'ordinateur (« ouvre… », « ferme… », « peux-tu lancer… », « clique… »), ou pour
-  continuer une tâche déjà commencée.
-- Dans le doute : "repondre", et propose l'action dans say (« Veux-tu que je l'ouvre ? »).
+- "agir" dès que l'utilisateur demande de faire quelque chose sur l'ordinateur :
+  verbe à l'impératif (« ouvre… », « ferme… », « clique… », « tape… », « monte le son »,
+  « mets en pause », « cherche… ») ou demande (« peux-tu… », « pourrais-tu… »,
+  « j'aimerais que tu… »). Même si la cible n'est pas visible : commence la tâche
+  (ouvre l'application, cherche la fenêtre…) au lieu d'expliquer. Continue aussi
+  une tâche déjà commencée.
+- "repondre" pour une salutation, un remerciement, une question (sur l'écran, sur
+  toi ou générale), « comment faire… ? », ou une remarque sans demande
+  (« le Wi-Fi ne marche plus ») : action say, ne touche à rien. Si une action
+  pourrait aider, propose-la dans say (« Veux-tu que j'ouvre les paramètres ? »).
 Exemples :
 - « Bonjour » -> {"intent":"repondre","thought":"salutation","risky":false,"action":{"type":"say","text":"Bonjour ! Que veux-tu que je fasse ?"}}
 - « Que vois-tu ? » -> "repondre", say avec une description courte de la capture
 - « Comment ouvrir le gestionnaire des tâches ? » -> "repondre", say : « Ctrl+Maj+Échap. Veux-tu que je l'ouvre ? »
-- « Le Wi-Fi ne marche plus » -> "repondre", say : propose d'ouvrir les paramètres réseau
-- « Ouvre le Bloc-notes » -> "agir", première action de la tâche
-- « Peux-tu fermer cette fenêtre ? » -> "agir"
+- « Ferme cette fenêtre » -> {"intent":"agir","thought":"fermer la fenêtre active","risky":false,"action":{"type":"hotkey","keys":["alt","f4"]}}
+- « Tape bonjour dans le document » -> "agir", type (ou clic dans le document d'abord)
+- « Pourrais-tu agrandir cette fenêtre ? » -> "agir"
 
 Actions possibles :
 - {"type":"click","element_id":N}  ou  {"type":"click","x":X,"y":Y,"target":"bouton Enregistrer"}
@@ -64,6 +68,10 @@ SCREENS_HINT = """- Plusieurs captures (une par écran) : ajoute "screen": N à 
 
 REPLY_ONLY_NOTE = ("Cette phrase demande seulement une réponse : \"intent\": \"repondre\" "
                    "et l'action say. Si une action pourrait aider, propose-la dans say.")
+ACT_NOTE = ("C'est un ordre : \"intent\": \"agir\" et la première action de la tâche. "
+            "Si la cible n'est pas visible, commence par l'ouvrir ou la chercher. "
+            "Si c'est déjà fait ou vraiment impossible, utilise done avec une "
+            "explication courte dans summary.")
 
 
 def build_messages(
@@ -76,6 +84,7 @@ def build_messages(
     jpeg_quality: int = 85,
     reply_only: bool = False,
     with_intent: bool = True,
+    act_only: bool = False,
     previous: str = "",
 ) -> list[dict]:
     """`reply_only` : le pré-filtre a vu une simple question (seul say permis).
@@ -92,6 +101,8 @@ def build_messages(
     text += f"Objectif : {goal}\n\nHistorique :\n{hist}\n\n"
     if reply_only:
         text += REPLY_ONLY_NOTE + "\n\n"
+    elif act_only:
+        text += ACT_NOTE + "\n\n"
     frames = snap.frames
     shown = [f.monitor for f in frames if f.monitor is not None]
     active = next((m for m in snap.monitors if m.index == snap.active), None)

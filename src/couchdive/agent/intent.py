@@ -6,15 +6,16 @@ Trois étages, du moins cher au plus cher :
    les cas évidents : salutation, remerciement, question sans verbe d'action
    (« que vois-tu ? », « quelle heure est-il ? »). Verdict « repondre » : l'agent
    n'a alors droit qu'à `say`, la machine ne peut pas bouger. Ordre explicite
-   (« ouvre… », « peux-tu fermer… ») : « agir ». Le reste : « incertain », le
-   modèle décide.
+   (« ouvre… », « peux-tu fermer… ») : « agir », et la première étape doit être
+   une action. Le reste : « incertain », le modèle décide.
 2. Le modèle commence sa réponse par `"intent": "repondre" | "agir"` (imposé par
    le schéma JSON, voir `step_schema()`), avant de choisir l'action : il se
    prononce d'abord, dans le même appel.
 3. Garde-fou de cohérence dans la boucle : « repondre » suivi d'une action qui
    touche la machine n'est pas exécuté.
 
-Dans le doute, on répond (et le modèle peut proposer « Veux-tu que je le fasse ? »).
+« Répondre dans le doute » ne vaut que pour les phrases vraiment ambiguës
+(« Spotify », « le Wi-Fi ne marche plus ») : un ordre clair mène toujours à agir.
 """
 
 from __future__ import annotations
@@ -125,9 +126,19 @@ def classify(text: str) -> tuple[str, str]:
 
 # --- schéma JSON contraint (llama-server : response_format json_schema) -----------
 
-ACTION_MODELS = {"click": A.Click, "type": A.TypeText, "hotkey": A.Hotkey,
-                 "scroll": A.Scroll, "point": A.Point, "wait": A.Wait,
-                 "say": A.Say, "done": A.Done}
+def _action_models() -> dict:
+    """Toutes les actions de `actions.Action`, lues dans le schéma lui-même : une
+    action ajoutée là (fenêtres, double-clic…) est prise en compte ici sans retouche."""
+    from typing import get_args
+
+    union = get_args(A.Action)[0]               # Annotated[Union[...], Field]
+    out = {}
+    for model in get_args(union):
+        out[model.model_fields["type"].annotation.__args__[0]] = model
+    return out
+
+
+ACTION_MODELS = _action_models()
 REPLY_TYPES = ("say", "done")
 MACHINE_TYPES = tuple(k for k in ACTION_MODELS if k not in REPLY_TYPES)
 
@@ -141,20 +152,29 @@ def _clean(schema):
     return schema
 
 
-def step_schema(reply_only: bool = False) -> dict:
+def step_schema(reply_only: bool = False, act_only: bool = False) -> dict:
     """Schéma d'une réponse : intent en premier, puis thought, risky, action.
 
     `reply_only` : seule l'action `say` est permise (le pré-filtre a vu une simple
     question) : la machine ne peut pas bouger, quoi que réponde le modèle.
+    `act_only` : ordre explicite (« ferme cette fenêtre ») : intent « agir » et une
+    action sur la machine (ou `done` si c'est déjà fait). Mesure du 17/12 : laissé
+    libre, Qwen3-VL-8B répondait au lieu d'agir sur 12 ordres sur 15.
     """
-    types = ("say",) if reply_only else tuple(ACTION_MODELS)
+    if reply_only:
+        types, intents = ("say",), ["repondre"]
+    elif act_only:
+        # pas de « wait » : attendre n'est pas commencer la tâche
+        types = tuple(t for t in MACHINE_TYPES if t != "wait") + ("done",)
+        intents = ["agir"]
+    else:
+        types, intents = tuple(ACTION_MODELS), ["repondre", "agir"]
     variants = [_clean(ACTION_MODELS[t].model_json_schema()) for t in types]
     action = variants[0] if len(variants) == 1 else {"anyOf": variants}
     return {
         "type": "object",
         "properties": {
-            "intent": {"type": "string", "enum": ["repondre"] if reply_only
-                       else ["repondre", "agir"]},
+            "intent": {"type": "string", "enum": intents},
             "thought": {"type": "string"},
             "risky": {"type": "boolean"},
             "action": action,
@@ -164,11 +184,11 @@ def step_schema(reply_only: bool = False) -> dict:
     }
 
 
-def response_format(reply_only: bool = False) -> dict:
+def response_format(reply_only: bool = False, act_only: bool = False) -> dict:
     """Paramètre `response_format` de l'API compatible OpenAI (llama-server)."""
     return {"type": "json_schema",
             "json_schema": {"name": "etape", "strict": True,
-                            "schema": step_schema(reply_only)}}
+                            "schema": step_schema(reply_only, act_only)}}
 
 
 def acts_on_machine(action) -> bool:

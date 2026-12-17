@@ -133,7 +133,8 @@ class Agent:
                     f"l'utilisateur a répondu « {goal} » : fais-le.)")
             verdict, why = "agir", "accord à une proposition"
         reply_only = verdict == "repondre"
-        fmt = response_format(reply_only) if self.cfg.model.structured_output else None
+        act_first = verdict == "agir"       # ordre clair : la 1re étape doit agir
+        structured = self.cfg.model.structured_output
         self.overlay.set_status.emit(f"Tâche : {goal}")
 
         for i in range(self.cfg.agent.max_steps):
@@ -160,7 +161,9 @@ class Agent:
             messages = build_messages(goal, history, snap, elements,
                                       self.cfg.model.coord_mode, self.cfg.agent.history_steps,
                                       self.cfg.perception.jpeg_quality,
-                                      reply_only=reply_only, previous=previous)
+                                      reply_only=reply_only, previous=previous,
+                                      act_only=act_first and i == 0)
+            fmt = (response_format(reply_only, act_first and i == 0) if structured else None)
             out = self._complete(messages, fmt)
             if out is None:
                 return self._finish("Arrêté.")
