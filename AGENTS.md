@@ -135,6 +135,8 @@ pouvoir se mesurer :
   prompt de `agent/prompts.py` et les garde-fous de `control/safety.py`.
 - Tout nouveau réglage va dans `config.py` **et** `config.yaml`.
 - Ajoute un test pytest pour toute logique pure.
+- Licence **GPL-3.0-or-later** : toute nouvelle dépendance doit avoir une
+  licence compatible avec la GPL v3 (MIT, BSD, Apache-2.0, LGPL, MPL-2.0, GPL v3…).
 - Ne pousse rien et n'ouvre pas de PR sans l'accord de la personne.
 
 ## Commits et PR : auteur et attribution
