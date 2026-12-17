@@ -67,14 +67,18 @@ class ScreenCapture:
             timestamp=time.perf_counter(),
         )
 
-    def wait_until_settled(self, before: Frame, timeout_s: float, threshold: float = 1.5) -> Frame:
+    def wait_until_settled(self, before: Frame, timeout_s: float, threshold: float = 1.5,
+                           stop_event=None) -> Frame:
         """Attend que l'écran change puis se stabilise (fin d'animation / de chargement)."""
         deadline = time.perf_counter() + timeout_s
         prev = before.thumb()
         frame = before
         stable = 0
         while time.perf_counter() < deadline:
-            time.sleep(0.08)
+            if stop_event is not None and stop_event.wait(0.08):
+                break
+            if stop_event is None:
+                time.sleep(0.08)
             frame = self.grab()
             cur = frame.thumb()
             diff = float(np.abs(cur - prev).mean())
