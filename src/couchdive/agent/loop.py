@@ -32,6 +32,7 @@ STOP_WORDS = ("stop", "arrête", "arrete", "annule", "stoppe")
 YES_WORDS = ("oui", "vas-y", "vas y", "ok", "confirme", "d'accord", "yes")
 MAX_PARSE_RETRIES = 2     # réponses illisibles tolérées d'affilée avant d'abandonner
 MAX_REPEATS = 3           # même action renvoyée N fois d'affilée : l'agent tourne en rond
+MAX_DUP_RETRIES = 1       # clic aux mêmes coordonnées pour une autre cible : réessais
 
 
 @dataclass
@@ -105,6 +106,8 @@ class Agent:
         history: list[str] = []
         parse_failures = 0
         last_action, repeats = "", 0
+        last_click: tuple[int, int, str] | None = None   # x, y, cible du dernier clic
+        dup_retries = 0
         self.overlay.set_status.emit(f"Tâche : {goal}")
 
         for i in range(self.cfg.agent.max_steps):
@@ -167,6 +170,25 @@ class Agent:
             if repeats >= MAX_REPEATS:
                 return self._finish("Je tourne en rond : j'arrête cette tâche. "
                                     "Peux-tu reformuler ou préciser ?")
+
+            # Mêmes coordonnées que le clic précédent pour une autre cible : réponse
+            # dupliquée du modèle (constaté au calibrage). On redemande une fois.
+            if isinstance(a, Click) and a.x is not None and a.y is not None:
+                here = (round(a.x), round(a.y), (a.target or "").strip().lower())
+                if (last_click is not None and here[:2] == last_click[:2]
+                        and here[2] and last_click[2] and here[2] != last_click[2]
+                        and dup_retries < MAX_DUP_RETRIES):
+                    dup_retries += 1
+                    history.append(
+                        f"{i}: tu as donné les mêmes coordonnées ({here[0]}, {here[1]}) que "
+                        f"pour « {last_click[2]} », alors que tu vises « {here[2]} ». "
+                        "Regarde à nouveau la capture et vise le centre de la bonne cible.")
+                    self.metrics.log(task_id=task_id, step=i, capture_s=capture_s,
+                                     uia_s=uia_s, model_s=round(model_s, 3),
+                                     action="duplicate", ok=False)
+                    continue
+                last_click = here
+            dup_retries = 0
 
             if self.stop_event.is_set():
                 return self._finish("Arrêté.")

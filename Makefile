@@ -43,8 +43,8 @@ mic: ## Teste le micro : liste les entrées, enregistre 5 s, affiche le niveau (
 monitors: ## Liste les écrans : numéros, tailles, positions, échelles — Windows
 	$(UV) run python -m couchdive.perception.monitors
 
-calibrate: ## Mesure la précision des clics sur une mire (SCREEN=1 : vrai écran, Windows)
-	$(UV) run python -m couchdive.calibrate --config $(CONFIG) $(if $(SCREEN),--screen) $(if $(SIZE),--size $(SIZE))
+calibrate: ## Précision des clics sur une mire (SCREEN=1 vrai écran, ZOOM=1, MODELS="url,mode …")
+	$(UV) run python -m couchdive.calibrate --config $(CONFIG) $(if $(SCREEN),--screen) $(if $(SIZE),--size $(SIZE)) $(if $(ZOOM),--zoom) $(if $(MODELS),--models $(MODELS))
 
 server: ## Lance llama-server (WSL2/Linux), port 8080 par défaut
 	$(LLAMA_BIN) -hf $(HF_MODEL) --host $(HOST) --port $(PORT) $(SERVER_FLAGS)

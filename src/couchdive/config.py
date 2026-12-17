@@ -61,7 +61,7 @@ class AgentCfg(BaseModel):
     history_steps: int = 6
     settle_timeout_s: float = 1.5
     mouse_move_duration_s: float = 0.12
-    zoom: bool = True              # second passage sur un recadrage pour les clics par coordonnées
+    zoom: bool = False             # second passage sur un recadrage (n'a pas aidé au calibrage)
     zoom_crop_px: int = 768        # largeur du recadrage, en pixels physiques de l'écran
     snap_to_uia: bool = True       # clic au centre du bouton UIA sous le point du modèle
     snap_radius_px: int = 12       # tolérance autour des boutons (pixels physiques)

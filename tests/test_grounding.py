@@ -210,53 +210,180 @@ def test_boucle_resout_la_cible_et_confirme():
 # --- calibrage avec un modèle simulé -------------------------------------------------
 
 class SimModel:
-    """Répond la position vraie (norm1000) décalée de `bias` pixels d'écran."""
+    """Répond la position vraie décalée de `bias` px d'écran ; `swap` : pour ces
+    cibles, répond la position d'une autre (réponse dupliquée), sauf si on le lui
+    signale ; `missing` : cibles « introuvables »."""
 
-    def __init__(self, targets, w, h, bias=(0, 0), mode="norm1000"):
-        self.by_name = {t.name: t for t in targets}
+    def __init__(self, targets, w, h, bias=(0, 0), mode="norm1000", swap=None,
+                 missing=()):
+        self.by_desc = {t.description: t for t in targets}
         self.w, self.h, self.bias, self.mode = w, h, bias, mode
+        self.swap, self.missing = swap or {}, set(missing)
 
     def complete(self, msgs):
         text = msgs[1]["content"][0]["text"]
         iw, ih = map(int, re.search(r"Image : (\d+)x(\d+)", text).groups())
         if "agrandissement" in text:
             return '{"none": true}', 0.05
-        name = re.search(r"« (.+?) »", text).group(1)
-        t = self.by_name[name]
+        desc = text.split("Élément à trouver : ", 1)[1].strip()
+        t = self.by_desc[desc]
+        if t.name in self.missing:
+            return '{"none": true}', 0.05
+        if t.name in self.swap and "Attention" not in text:
+            t = next(x for x in self.by_desc.values() if x.name == self.swap[t.name])
         x, y = t.cx + self.bias[0], t.cy + self.bias[1]
         if self.mode == "norm1000":
             return json.dumps({"x": x / self.w * 1000, "y": y / self.h * 1000}), 0.05
         return json.dumps({"x": x * iw / self.w, "y": y * ih / self.h}), 0.05
 
 
-def test_mire():
-    img, targets = make_test_pattern(2560, 1440, n=9)
-    assert img.size == (2560, 1440) and len(targets) == 9
+def _run(sim_kwargs=None, n=15, zoom=False, **run_kw):
+    img, targets = make_test_pattern(2560, 1440, n=n)
+    sim = SimModel(targets, 2560, 1440, **(sim_kwargs or {}))
+    res = run(sim, img, targets, Config(), zoom=zoom, log=lambda *_: None, **run_kw)
+    return targets, res
+
+
+def test_mire_a_des_icones_et_des_petits_elements():
+    img, targets = make_test_pattern(2560, 1440, n=15)
+    assert img.size == (2560, 1440) and len(targets) == 15
+    kinds = {t.kind for t in targets}
+    assert kinds == {"texte", "petit texte", "icône", "petite icône"}
+    assert len({t.description for t in targets}) == 15          # cibles sans ambiguïté
     for t in targets:
         assert t.box[0] <= t.cx < t.box[2] and t.box[1] <= t.cy < t.box[3]
 
 
+def test_police_avec_accents():
+    from couchdive.calibrate import _font, strip_accents
+
+    font, accents = _font(20)
+    if accents:   # une vraie police : « é » n'est pas un carré vide
+        assert font.getmask("é").getbbox() != font.getmask("\uffff").getbbox()
+    assert strip_accents("Réglages Précédent") == "Reglages Precedent"
+
+
 def test_calibrage_parfait():
-    img, targets = make_test_pattern(2560, 1440, n=6)
-    res = run(SimModel(targets, 2560, 1440), img, targets, Config(), zoom=True,
-              log=lambda *_: None)
+    _, res = _run(zoom=True)
     s = summarize(res)
-    assert s["dans_la_cible"] == 6 and s["moyenne"] <= 2
-    assert any("bonne" in v for v in verdict(s, summarize(res, "pred_other"), "norm1000"))
+    assert s["dans_la_cible"] == 15 and s["mediane"] <= 2 and s["aberrations"] == 0
+    tips = verdict(s, summarize(res, "pred_other"), "norm1000")
+    assert any("Chaîne de coordonnées juste" in v for v in tips)
 
 
 def test_calibrage_detecte_un_biais():
-    img, targets = make_test_pattern(2560, 1440, n=6)
-    res = run(SimModel(targets, 2560, 1440, bias=(0, 40)), img, targets, Config(),
-              zoom=False, log=lambda *_: None)
+    _, res = _run({"bias": (0, 40)})
     s = summarize(res)
     assert abs(s["biais_dy"] - 40) <= 2
-    assert any("Biais" in v for v in verdict(s, summarize(res, "pred_other"), "norm1000"))
+    assert any("Biais médian" in v for v in verdict(s, summarize(res, "pred_other"), "norm1000"))
+
+
+def test_une_aberration_ne_fait_pas_conclure_a_un_biais():
+    """Cas réel du 17/12 : 1 cible confondue avec une autre à ~1000 px, 1 introuvable."""
+    img, targets = make_test_pattern(2560, 1440, n=15)
+    sim = SimModel(targets, 2560, 1440, missing={targets[5].name})
+    res = run(sim, img, targets, Config(), zoom=False, log=lambda *_: None)
+    # aberration simulée : on remplace la prédiction d'une cible par celle d'une autre
+    res[-1].pred = res[0].pred
+    s = summarize(res)
+    assert s["aberrations"] == 1 and s["trouves"] == 14
+    tips = verdict(s, summarize(res, "pred_other"), "norm1000")
+    assert not any("Biais" in v for v in tips)
+    assert any("Chaîne de coordonnées juste" in v for v in tips)
+    assert any("2 échec(s) ponctuel(s)" in v for v in tips)
+
+
+def test_reponse_dupliquee_redemandee():
+    img, targets = make_test_pattern(2560, 1440, n=15)
+    a, b = targets[0].name, targets[3].name
+    sim = SimModel(targets, 2560, 1440, swap={b: a})
+    res = run(sim, img, targets, Config(), zoom=False, log=lambda *_: None)
+    r = next(r for r in res if r.target.name == b)
+    from couchdive.calibrate import error_px
+
+    assert r.retried and error_px(r.pred, r.target) <= 2
+    assert summarize(res)["dans_la_cible"] == 15
+
+
+def test_doublons_signales():
+    from couchdive.calibrate import Result, Target, duplicates
+
+    t1 = Target("A", "a", 0, 0, (0, 0, 1, 1))
+    t2 = Target("B", "b", 5, 5, (0, 0, 1, 1))
+    res = [Result(t1, (267, 84), None, None, None, 0), Result(t2, (267, 84), None, None, None, 0)]
+    assert duplicates(res) == [("A", "B")]
 
 
 def test_calibrage_detecte_le_mauvais_coord_mode():
-    img, targets = make_test_pattern(2560, 1440, n=6)
-    res = run(SimModel(targets, 2560, 1440, mode="pixel"), img, targets, Config(),
-              zoom=False, log=lambda *_: None)
+    _, res = _run({"mode": "pixel"})
     tips = verdict(summarize(res), summarize(res, "pred_other"), "norm1000")
     assert any("coord_mode: pixel" in v for v in tips)
+
+
+def test_comparaison_de_modeles():
+    from couchdive.calibrate import ModelSpec, comparison_table, parse_model_spec
+
+    sp = parse_model_spec("http://127.0.0.1:8081/v1,pixel")
+    assert (sp.coord_mode, sp.align) == ("pixel", 28)
+    assert parse_model_spec("http://x/v1").coord_mode == "norm1000"
+    assert parse_model_spec("http://x/v1,norm1000,16").align == 16
+    with pytest.raises(ValueError):
+        parse_model_spec("http://x/v1,pouces")
+
+    _, good = _run()
+    _, ui_tars = _run({"mode": "pixel"}, coord_mode="pixel", align=28)
+    a = ModelSpec("u1", label="GUI-Owl", results=good)
+    b = ModelSpec("u2", "pixel", 28, label="UI-TARS", results=ui_tars)
+    c = ModelSpec("u3", label="absent")
+    table = comparison_table([a, b, c])
+    assert "GUI-Owl" in table and "UI-TARS" in table and "non mesuré" in table
+    assert "15/15" in table
+
+
+def test_boucle_redemande_un_clic_duplique():
+    from couchdive.agent.loop import Agent
+    from couchdive.ui.null_bridge import NullBridge
+
+    replies = iter([
+        {"type": "click", "x": 100, "y": 100, "target": "bouton Fichier"},
+        {"type": "click", "x": 100, "y": 100, "target": "bouton Édition"},   # dupliqué
+        {"type": "click", "x": 300, "y": 100, "target": "bouton Édition"},
+        {"type": "done", "summary": "ok"},
+    ])
+    seen = []
+
+    class M:
+        def complete(self, msgs):
+            seen.append(msgs[1]["content"][0]["text"])
+            return json.dumps({"action": next(replies)}), 0.01
+
+    class Cap:
+        def grab(self):
+            return Snapshot([_frame()])
+
+        def wait_until_settled(self, before, timeout_s, stop_event=None):
+            return before
+
+    class Ex:
+        def __init__(self):
+            self.done = []
+
+        def execute(self, a, snap, els, pos=None):
+            self.done.append(a.x)
+
+    class Quiet:
+        def say(self, t):
+            pass
+
+        def log(self, **row):
+            pass
+
+        def check(self, step, elements, hit=None):
+            return Decision.ALLOW, ""
+
+    ex, q = Ex(), Quiet()
+    agent = Agent(Config(), M(), Cap(), None, ex, q, NullBridge(), q, q, queue.Queue(),
+                  threading.Event(), None)
+    assert agent.run_task("ouvre Fichier puis Édition") == "ok"
+    assert ex.done == [100, 300]                    # le doublon n'a pas été cliqué
+    assert "mêmes coordonnées" in seen[2]

@@ -27,7 +27,9 @@ param(
     [string]$ServerFlags = "",                  # vide = réglages du budget VRAM
     [string]$Device = "",                       # tâche mic : numéro ou nom du micro
     [switch]$Screen,                            # tâche calibrate : vrai écran au lieu de la mire
-    [string]$Size = ""                          # tâche calibrate : taille de la mire, ex. 1920x1080
+    [string]$Size = "",                         # tâche calibrate : taille de la mire, ex. 1920x1080
+    [switch]$Zoom,                              # tâche calibrate : mesure aussi le zoom
+    [string]$Models = ""                        # tâche calibrate : "url,mode[,align] url,mode…" (séparés par des espaces)
 )
 
 $ErrorActionPreference = "Stop"
@@ -53,7 +55,7 @@ switch ($Task) {
         Write-Host "  run-no-overlay  Lance l'agent sans voix ni overlay Qt"
         Write-Host "  mic             Teste le micro (liste, enregistre 5 s, niveau) ; -Device n°"
         Write-Host "  monitors        Liste les écrans (numéros, tailles, positions, échelles)"
-        Write-Host "  calibrate       Mesure la précision des clics (mire) ; -Screen : vrai écran"
+        Write-Host "  calibrate       Précision des clics (mire) ; -Screen, -Zoom, -Models url,mode,..."
         Write-Host "  server          Lance llama-server dans WSL2 (port $Port)"
         Write-Host "  vram            Affiche l'occupation de la VRAM"
         Write-Host "  clean           Supprime .venv, caches et journaux"
@@ -73,6 +75,8 @@ switch ($Task) {
         $calArgs = @("run", "python", "-m", "couchdive.calibrate", "--config", $Config)
         if ($Screen) { $calArgs += "--screen" }
         if ($Size) { $calArgs += @("--size", $Size) }
+        if ($Zoom) { $calArgs += "--zoom" }
+        if ($Models) { $calArgs += "--models"; $calArgs += ($Models -split '\s+' | Where-Object { $_ }) }
         Invoke-Checked "uv" $calArgs
     }
     "server" {
