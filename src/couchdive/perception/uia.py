@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import ctypes
 import time
+from collections import deque
 from dataclasses import dataclass
+from typing import Callable
 
 CLICKABLE = {
     "Button", "MenuItem", "Hyperlink", "ListItem", "TabItem", "CheckBox",
@@ -72,48 +74,97 @@ def foreground_process_name() -> str:
         return ""
 
 
+@dataclass
+class Node:
+    """Ce que `collect` lit d'un élément UIA (testable sans Windows)."""
+    name: str
+    control_type: str
+    visible: bool
+    enabled: bool
+    rect: tuple[int, int, int, int]      # left, top, right, bottom
+
+
+def collect(root, read: Callable[[object], Node], children: Callable[[object], list],
+            max_elements: int, budget_s: float, clock: Callable[[], float],
+            process: str = "") -> tuple[list[UIElement], str]:
+    """Parcours de l'arbre UIA niveau par niveau, avec un budget de temps.
+
+    Ce qui est trouvé avant la fin du budget est gardé (statut « partiel »).
+    Avant, `descendants()` construisait d'abord la liste complète de l'arbre
+    (plusieurs secondes pour Chrome ou l'Explorateur) ; le budget était alors
+    dépassé dès le premier élément et la liste revenait VIDE : le modèle citait
+    des element_id qui n'existaient pas et ne pouvait pas être aimanté.
+    Les sous-arbres invisibles (hors écran) ne sont pas parcourus.
+    """
+    t0 = clock()
+    out: list[UIElement] = []
+    queue = deque(children(root))
+    status = "complet"
+    while queue:
+        if clock() - t0 > budget_s:
+            status = "partiel"
+            break
+        if len(out) >= max_elements:
+            status = "plafond"
+            break
+        el = queue.popleft()
+        try:
+            n = read(el)
+        except Exception:
+            continue
+        if not n.visible:
+            continue
+        l, t, r, b = n.rect
+        if (n.control_type in CLICKABLE and n.enabled and r - l > 2 and b - t > 2):
+            out.append(UIElement(id=len(out), name=(n.name or "").strip(),
+                                 control_type=n.control_type, cx=(l + r) // 2,
+                                 cy=(t + b) // 2, left=l, top=t, right=r, bottom=b,
+                                 hint=open_hint(process, n.control_type)))
+        try:
+            queue.extend(children(el))
+        except Exception:
+            pass
+    return out, status
+
+
 class UIAReader:
-    def __init__(self, max_elements: int = 80, time_budget_s: float = 0.25):
+    def __init__(self, max_elements: int = 80, time_budget_s: float = 0.5):
         # pywinauto est importé au premier `snapshot()`, donc dans le thread de l'agent :
         # COM y est initialisé en mode MTA, sans conflit avec Qt (STA dans le thread
         # principal), ce qui évite l'avertissement « Revert to STA COM threading mode ».
-        self.desktop = None
+        self._info_cls = None
         self.max_elements = max_elements
         self.time_budget_s = time_budget_s   # l'arbre UIA peut être lent : on coupe
+        self.last_status = ""                # complet, partiel, plafond, erreur…
+
+    @staticmethod
+    def _read(info) -> Node:
+        r = info.rectangle
+        return Node(info.name or "", info.control_type or "", bool(info.visible),
+                    bool(info.enabled), (r.left, r.top, r.right, r.bottom))
 
     def snapshot(self) -> list[UIElement]:
         try:
-            if self.desktop is None:
-                from pywinauto import Desktop  # Windows uniquement
+            if self._info_cls is None:
+                from pywinauto.uia_element_info import UIAElementInfo  # Windows uniquement
 
-                self.desktop = Desktop(backend="uia")
-        except Exception:
+                self._info_cls = UIAElementInfo
+        except Exception as e:
+            self.last_status = f"erreur: pywinauto ({type(e).__name__})"
             return []
-        t0 = time.perf_counter()
         try:
             hwnd = ctypes.windll.user32.GetForegroundWindow()
-            win = self.desktop.window(handle=hwnd)
-            process = foreground_process_name()
-            out: list[UIElement] = []
-            for el in win.descendants():
-                if time.perf_counter() - t0 > self.time_budget_s or len(out) >= self.max_elements:
-                    break
-                info = el.element_info
-                ctype = info.control_type or ""
-                if ctype not in CLICKABLE or not info.visible or not info.enabled:
-                    continue
-                r = info.rectangle
-                if r.width() <= 2 or r.height() <= 2:
-                    continue
-                out.append(UIElement(
-                    id=len(out),
-                    name=(info.name or "").strip(),
-                    control_type=ctype,
-                    cx=(r.left + r.right) // 2,
-                    cy=(r.top + r.bottom) // 2,
-                    left=r.left, top=r.top, right=r.right, bottom=r.bottom,
-                    hint=open_hint(process, ctype),
-                ))
+            if not hwnd:
+                self.last_status = "pas de fenêtre active"
+                return []
+            root = self._info_cls(hwnd)
+            out, self.last_status = collect(root, self._read, lambda i: i.children(),
+                                            self.max_elements, self.time_budget_s,
+                                            time.perf_counter, foreground_process_name())
+            if not out and self.last_status == "complet":
+                self.last_status = "vide (appli sans accessibilité ?)"
             return out
-        except Exception:
-            return []   # appli sans accessibilité : le modèle se rabat sur les coordonnées
+        except Exception as e:
+            # appli sans accessibilité : le modèle se rabat sur les coordonnées
+            self.last_status = f"erreur: {type(e).__name__}: {e}"[:120]
+            return []

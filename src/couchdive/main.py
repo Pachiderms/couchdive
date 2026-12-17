@@ -154,7 +154,7 @@ def main() -> None:
         capture=ScreenCapture(cfg.perception.monitors, cfg.perception.max_width,
                               cfg.perception.multi_max_width, cfg.perception.max_screens,
                               cfg.perception.align),
-        uia=UIAReader(cfg.perception.uia_max_elements) if cfg.perception.use_uia else None,
+        uia=UIAReader(cfg.perception.uia_max_elements, cfg.perception.uia_time_budget_s) if cfg.perception.use_uia else None,
         windows=(WindowManager(cfg.perception.max_windows)
                  if cfg.perception.list_windows else None),
         executor=executor,

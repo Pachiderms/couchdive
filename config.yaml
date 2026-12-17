@@ -26,6 +26,7 @@ perception:
   jpeg_quality: 85
   use_uia: true # ajoute la liste des éléments cliquables (arbre d'accessibilité)
   uia_max_elements: 80
+  uia_time_budget_s: 0.5 # lecture de l'arbre coupée ici ; ce qui est lu est gardé (uia_status)
   list_windows: true # liste des fenêtres ouvertes envoyée au modèle (action window)
   max_windows: 15
 
@@ -55,13 +56,15 @@ agent:
   settle_change_wait_s: 0.6 # écran encore identique : attente que l'appli réagisse
   settle_poll_s: 0.1 # intervalle entre deux comparaisons
   settle_stable_polls: 2 # comparaisons calmes d'affilée = écran stable
+  settle_thumb_px: 160 # côté des miniatures comparées (96 avant : cases cochées non vues)
+  settle_pixel_delta: 8 # écart de gris compté comme un changement (0-255)
   auto_double_click: true # « ouvrir » un fichier de l'Explorateur par un clic simple -> double-clic
   toggle_guard: true # même clic juste après un changement (lecture/pause) : redemande une fois
   mouse_move_duration_s: 0.12
   zoom: false # 2e passage sur un recadrage (+1 appel) ; n'a pas aidé au calibrage du 17/12
   zoom_crop_px: 768 # largeur du recadrage (pixels de l'écran) ; plus petit = plus agrandi
   snap_to_uia: true # clique au centre du bouton (arbre d'accessibilité) sous le point visé
-  snap_radius_px: 12
+  snap_radius_px: 20 # clic à moins de 20 px d'un bouton UIA : centre du bouton
   intent_prefilter: true # salutations et questions évidentes : réponse seule, sans appel en plus
 
 safety:

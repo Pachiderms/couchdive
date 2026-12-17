@@ -146,6 +146,9 @@ def build_messages(
         text += f"\nFenêtres ouvertes (de la plus haute à la plus basse) :\n{format_windows(windows)}\n"
     if elements:
         text += f"\nÉléments cliquables (fenêtre active) :\n{format_elements(elements)}\n"
+    else:
+        text += ("\nAucun élément cliquable lu pour cette fenêtre : vise avec x et y sur la "
+                 "capture, sans element_id.\n")
     text += "\nQuelle est la prochaine action ?"
 
     content: list[dict] = [{"type": "text", "text": text}]

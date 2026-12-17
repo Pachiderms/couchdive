@@ -83,8 +83,20 @@ def summarize(tasks: list[dict], steps: list[dict]) -> dict:
         "observed": dict(observed),
         "not_executed": dict(skipped),
         "errors": dict(errors.most_common(5)),
+        "uia_status": dict(Counter((s.get("uia_status") or "?").split(":")[0]
+                                   for s in steps if "uia_status" in s)),
+        "clicks_on_element": _on_element(steps),
         "old_steps_format": bool(steps) and not all(c in steps[0] for c in NEW_STEP_COLUMNS),
     }
+
+
+def _on_element(steps: list[dict]) -> tuple[int, int] | None:
+    """(clics qui tombent sur un élément UIA, clics exécutés) ; None sans colonne hit."""
+    clicks = [s for s in steps if s.get("action") in ("click", "double_click")
+              and "hit" in s and str(s.get("ok")).lower() == "true"]
+    if not clicks:
+        return None
+    return sum(1 for s in clicks if s.get("hit")), len(clicks)
 
 
 def main() -> None:
@@ -111,6 +123,13 @@ def main() -> None:
     for name, a in r["per_action"].items():
         print(f"{name:<14}{a['n']:>4}{a['ok']:>6}{a['total_s'] or 0:>10}"
               f"{a['model_s'] or 0:>9}{a['settle_s'] or 0:>10}")
+    if r["uia_status"]:
+        print("\nLecture UIA par étape : "
+              + ", ".join(f"{k} {v}" for k, v in sorted(r["uia_status"].items())))
+    if r["clicks_on_element"]:
+        on, total = r["clicks_on_element"]
+        print(f"Clics tombés sur un élément UIA : {on}/{total} "
+              "(les autres : à côté, ou zone sans accessibilité)")
     if r["errors"]:
         print("\nCauses d'échec : " + " ; ".join(f"{k} ({v})" for k, v in r["errors"].items()))
     if r["not_executed"]:

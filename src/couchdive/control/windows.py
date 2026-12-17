@@ -159,11 +159,15 @@ def resolve_window(window: int | None, title: str, wins: list[WinInfo]) -> Windo
         if not title.strip():
             return WindowChoice(w, [w])
         found = match_windows(wins, title)
-        if w not in found:
-            # Numéro et titre se contredisent : on n'agit pas au hasard.
-            return WindowChoice(None, error=f"la fenêtre n° {window} est « {w.title[:60]} », "
-                                            f"pas « {title} »")
-        return WindowChoice(w, [w], title_match=len(found) == 1)
+        if w in found:
+            return WindowChoice(w, [w], title_match=len(found) == 1)
+        if len(found) == 1:
+            # Numéro faux mais titre sans ambiguïté : le titre l'emporte (le modèle se
+            # trompe plus souvent de numéro que de nom). Pour fermer, on confirmera.
+            return WindowChoice(found[0], found, title_match=False)
+        # Numéro et titre se contredisent : on n'agit pas au hasard.
+        return WindowChoice(None, error=f"la fenêtre n° {window} est « {w.title[:60]} », "
+                                        f"pas « {title} »")
     if title.strip():
         found = match_windows(wins, title)
         if not found:

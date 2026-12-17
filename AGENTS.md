@@ -201,8 +201,12 @@ pouvoir se mesurer :
 - **Overlay et captures** : le calque est exclu des captures
   (`overlay.exclude_from_capture`) ; sinon le modèle le voit et l'attente de
   stabilité prend son statut défilant pour une vidéo.
-- **Arbre UIA lent ou vide** : `UIAReader` coupe à 0,25 s et renvoie une liste
-  vide en cas d'erreur ; le modèle doit alors se rabattre sur les coordonnées.
+- **Arbre UIA lent ou vide** : `UIAReader` parcourt l'arbre niveau par niveau
+  (`collect`) et garde ce qu'il a lu à la fin du budget (`uia_time_budget_s`,
+  statut `partiel`). N'utilise jamais `descendants()` : il construit tout l'arbre
+  avant de rendre la main, et la liste revenait vide sur Chrome ou l'Explorateur.
+  Liste vide : le prompt demande x et y, sans element_id. `uia_n`, `uia_status`
+  et `hit` (élément sous le clic) sont dans `logs/steps.csv`.
 - **Qt exige le thread principal** : l'overlay tourne dans `main()`, l'agent
   dans un thread à part. Passe par les signaux de `OverlayBridge`.
 - **Arrêt d'urgence** : double Échap, Ctrl+C et Ctrl+Pause arrêtent **tout le

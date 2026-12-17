@@ -194,7 +194,7 @@ class Capture:
     def grab(self):
         return Snapshot([Frame(Image.new("RGB", (64, 36)), 2560, 1440, 0.0)])
 
-    def reference(self, before):
+    def reference(self, before, size=96):
         return 0
 
     def settle(self, before, ref, params, stop_event=None):
@@ -263,7 +263,8 @@ def agent(model, capture=None, uia=None, windows=None, safety=None, answer="oui"
     return a, ex, met
 
 
-CHANGED = SettleResult(seconds=0.5, changed_frac=0.01, region="au centre")
+CHANGED = SettleResult(seconds=0.5, changed_frac=0.05, region="au centre")
+HOVER = SettleResult(seconds=0.5, changed_frac=0.005, region="au centre")   # survol
 PAUSED = SettleResult(seconds=0.4, animated_frac=0.2, animation_stopped=True)
 PLAY = {"type": "click", "x": 500, "y": 500, "target": "vidéo"}
 
@@ -458,8 +459,18 @@ def test_fenetres_apparues_et_fermees():
 
 
 def test_numero_et_titre_contradictoires():
+    c = resolve_window(2, "explorer", wins())            # titre ambigu : on n'agit pas
+    assert c.win is None and "« Sans titre - Bloc-notes », pas « explorer »" in c.error
+
+
+def test_numero_faux_titre_unique_le_titre_l_emporte_avec_confirmation():
     c = resolve_window(2, "YouTube", wins())
-    assert c.win is None and "« Sans titre - Bloc-notes », pas « YouTube »" in c.error
+    assert c.win.hwnd == 101 and not c.title_match
+    gate = SafetyGate([], [], [])
+    step = parse_step('{"action":{"type":"window","op":"close","window":2,"title":"YouTube"}}')
+    assert gate.check(step, [], window=c)[0] == Decision.CONFIRM
+    step = parse_step('{"action":{"type":"window","op":"minimize","window":2,"title":"YouTube"}}')
+    assert gate.check(step, [], window=c)[0] == Decision.ALLOW
 
 
 @pytest.mark.parametrize("policy, title, prior, attendu", [
@@ -530,3 +541,93 @@ def test_overlay_exclu_des_captures_sans_planter_hors_windows():
     from couchdive.ui.overlay import exclude_from_capture
 
     assert exclude_from_capture(0) is False
+
+
+# --- précision : liste UIA, survol, mesures --------------------------------------------
+
+def test_survol_ne_declenche_pas_la_garde_des_bascules():
+    """Un clic tombé à côté (simple survol) peut être retenté tout de suite."""
+    model = Model(("clic", PLAY), ("encore", PLAY), ("fini", {"type": "done"}))
+    a, ex, _ = agent(model, Capture(HOVER, CHANGED))
+    a.run_task("x")
+    assert len(ex.done) == 2
+
+
+class Tree:
+    """Arbre UIA simulé : chaque lecture d'élément coûte `cost` secondes."""
+
+    def __init__(self, clock, cost=0.01):
+        from couchdive.perception.uia import Node
+
+        self.clock, self.cost, self.Node = clock, cost, Node
+        self.kids = {"root": ["pane", "off"], "pane": [f"b{i}" for i in range(50)],
+                     "off": ["hidden"]}
+
+    def children(self, el):
+        return self.kids.get(el, [])
+
+    def read(self, el):
+        self.clock.t += self.cost
+        visible = el not in ("off", "hidden")
+        ctype = "Pane" if el == "pane" else "Button"
+        i = int(el[1:]) if el.startswith("b") else 0
+        return self.Node(el, ctype, visible, True, (i * 10, 0, i * 10 + 8, 8))
+
+
+class Tick:
+    t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_liste_uia_partielle_gardee_au_lieu_de_vide():
+    from couchdive.perception.uia import collect
+
+    clock = Tick()
+    tree = Tree(clock)
+    els, status = collect("root", tree.read, tree.children, 80, 0.2, clock)
+    assert status == "partiel" and 10 <= len(els) <= 20      # avant : liste vide
+    assert [e.id for e in els] == list(range(len(els)))
+    assert all(e.name != "hidden" for e in els)              # sous-arbre invisible sauté
+
+
+def test_liste_uia_complete_et_plafond():
+    from couchdive.perception.uia import collect
+
+    clock = Tick()
+    tree = Tree(clock, cost=0.0)
+    els, status = collect("root", tree.read, tree.children, 80, 1.0, clock, "explorer.exe")
+    assert status == "complet" and len(els) == 50
+    els, status = collect("root", tree.read, tree.children, 5, 1.0, clock)
+    assert status == "plafond" and len(els) == 5
+
+
+def test_invite_sans_elements_demande_x_y():
+    snap = Snapshot([Frame(Image.new("RGB", (64, 36)), 2560, 1440, 0.0)])
+    text = build_messages("x", [], snap, [], "norm1000", 6)[1]["content"][0]["text"]
+    assert "sans element_id" in text
+
+
+def test_mesures_uia_et_element_vise():
+    class U(Uia):
+        last_status = "partiel"
+
+    els = [UIElement(0, "Enregistrer", "Button", 50, 50, 0, 0, 100, 100)]
+    model = Model(("clic", {"type": "click", "element_id": 0}), ("ok", {"type": "done"}))
+    a, _, met = agent(model, uia=U(els))
+    a.run_task("enregistre")
+    row = met.rows[0]
+    assert row["uia_n"] == 1 and row["uia_status"] == "partiel" and row["hit"] == "Enregistrer"
+
+
+def test_resume_uia_et_clics_sur_element():
+    from couchdive.utils.stats import summarize
+
+    steps = [{"action": "click", "ok": "True", "hit": "OK", "uia_status": "complet"},
+             {"action": "click", "ok": "True", "hit": "", "uia_status": "partiel"},
+             {"action": "double_click", "ok": "True", "hit": "a.txt",
+              "uia_status": "erreur: COMError: x"}]
+    r = summarize([], steps)
+    assert r["clicks_on_element"] == (2, 3)
+    assert r["uia_status"] == {"complet": 1, "partiel": 1, "erreur": 1}
