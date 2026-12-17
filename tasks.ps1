@@ -8,6 +8,7 @@
   .\tasks.ps1 run               # agent sans voix
   .\tasks.ps1 monitors          # liste les écrans
   .\tasks.ps1 calibrate         # précision des clics (mire) ; -Screen : vrai écran
+  .\tasks.ps1 stt-test          # compare small / medium / large-v3-turbo sur tes phrases
   .\tasks.ps1 server -Port 8081 -HfModel ggml-org/UI-TARS-1.5-7B-GGUF:Q4_K_M
 
   Si PowerShell refuse le script :
@@ -16,7 +17,7 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet("help", "sync", "test", "run", "run-voice", "run-no-overlay",
-                 "mic", "monitors", "calibrate", "eval-intent", "stats", "replay", "server", "vram", "clean")]
+                 "mic", "stt-test", "monitors", "calibrate", "eval-intent", "stats", "replay", "server", "vram", "clean")]
     [string]$Task = "help",
     [string]$Config = "config.yaml",
     [string]$LlamaDir = "~/llama.cpp",          # chemin dans WSL2
@@ -33,7 +34,9 @@ param(
     [string]$File = "",                         # tâche replay : échange de logs\debug\steps (défaut : le dernier)
     [int]$Repeat = 1,                           # tâche replay : nombre de rejeux
     [string]$Since = "",                        # tâche stats : "2026-12-17 16:35" (lignes à partir de)
-    [string]$Models = ""                        # tâche calibrate : "url,mode[,align] url,mode…" (séparés par des espaces)
+    [string]$Models = "",                       # tâche calibrate : "url,mode[,align] url,mode…" (séparés par des espaces)
+    [string]$Whisper = "",                      # tâche stt-test : "small,medium,large-v3-turbo"
+    [switch]$Record                             # tâche stt-test : réenregistre les phrases
 )
 
 $ErrorActionPreference = "Stop"
@@ -52,12 +55,14 @@ function Invoke-Checked([string]$Exe, [string[]]$Arguments) {
 switch ($Task) {
     "help" {
         Write-Host "Tâches disponibles :"
-        Write-Host "  sync            Installe les dépendances (uv sync)"
+        Write-Host "  sync            Installe les dépendances (uv sync, + cuBLAS pour Whisper sur GPU)"
         Write-Host "  test            Lance les tests (pytest)"
         Write-Host "  run             Lance l'agent sans voix (commandes tapées)"
         Write-Host "  run-voice       Lance l'agent avec voix et overlay"
         Write-Host "  run-no-overlay  Lance l'agent sans voix ni overlay Qt"
         Write-Host "  mic             Teste le micro (liste, enregistre 5 s, niveau) ; -Device n°"
+        Write-Host "  stt-test        Reconnaissance vocale : enregistre 14 phrases, compare les modèles"
+        Write-Host "                  Whisper (texte, latence, mots corrects, VRAM) ; -Record, -Whisper small,medium"
         Write-Host "  monitors        Liste les écrans (numéros, tailles, positions, échelles)"
         Write-Host "  calibrate       Précision des clics (mire) ; -Screen, -Zoom, -Models url,mode,..."
         Write-Host "  eval-intent     Répondre ou agir : 40 phrases ; -Model : avec le serveur"
@@ -67,7 +72,7 @@ switch ($Task) {
         Write-Host "  vram            Affiche l'occupation de la VRAM"
         Write-Host "  clean           Supprime .venv, caches et journaux"
     }
-    "sync"           { Invoke-Checked "uv" @("sync") }
+    "sync"           { Invoke-Checked "uv" @("sync", "--extra", "cuda") }
     "test"           { Invoke-Checked "uv" @("run", "pytest", "-q") }
     "run"            { Invoke-Checked "uv" @("run", "couchdive", "--config", $Config, "--no-voice") }
     "run-voice"      { Invoke-Checked "uv" @("run", "couchdive", "--config", $Config) }
@@ -76,6 +81,12 @@ switch ($Task) {
         $micArgs = @("run", "python", "-m", "couchdive.voice.mic", "--config", $Config)
         if ($Device) { $micArgs += @("--device", $Device) }
         Invoke-Checked "uv" $micArgs
+    }
+    "stt-test" {
+        $sttArgs = @("run", "python", "-m", "couchdive.voice.stt_test", "--config", $Config)
+        if ($Whisper) { $sttArgs += @("--models", $Whisper) }
+        if ($Record) { $sttArgs += "--record" }
+        Invoke-Checked "uv" $sttArgs
     }
     "monitors"       { Invoke-Checked "uv" @("run", "python", "-m", "couchdive.perception.monitors") }
     "stats" {

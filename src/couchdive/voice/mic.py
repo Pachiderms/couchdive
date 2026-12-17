@@ -1,6 +1,7 @@
 """Diagnostic du micro : liste les entrées, enregistre quelques secondes, affiche le niveau.
 
 Usage : uv run python -m couchdive.voice.mic [--device N|nom] [--seconds 5] [--config config.yaml]
+Affiche aussi le bruit de fond et le seuil `voice.min_speech_dbfs` conseillé.
 Sans --device, prend `voice.input_device` de config.yaml, sinon le micro par défaut.
 """
 
@@ -15,11 +16,13 @@ import numpy as np
 from couchdive.voice.audio import (
     TARGET_SR,
     input_devices,
+    frame_dbfs,
     is_silent,
     levels_dbfs,
     meter,
     resample_int16,
     resolve_input_device,
+    suggest_min_speech_dbfs,
     to_mono_int16,
 )
 
@@ -83,10 +86,28 @@ def main(argv: list[str] | None = None) -> int:
               "confidentialité de Windows,\n   et essaie un autre périphérique avec --device.")
         return 1
     if peak < -30:
-        print("=> Son très faible : monte le volume du micro dans les paramètres de son Windows.")
+        print("=> Son très faible : monte le volume du micro dans les paramètres de son Windows\n"
+              "   (Son > Entrée > Volume, ou « Amplification du micro » dans les propriétés).")
     else:
         print("=> Le micro fonctionne. Mets ce numéro dans voice.input_device de config.yaml.")
+    advise_speech_threshold(resample_int16(audio, sr, TARGET_SR))
     return 0
+
+
+def advise_speech_threshold(audio16k: np.ndarray, frame: int = 480) -> None:
+    """Affiche bruit de fond, niveau de la voix et `voice.min_speech_dbfs` conseillé."""
+    levels = [frame_dbfs(audio16k[i:i + frame]) for i in range(0, len(audio16k) - frame, frame)]
+    finite = sorted(v for v in levels if v > -200)
+    if not finite:
+        return
+    floor = finite[len(finite) // 10]                 # 10e centile : le calme entre les mots
+    sugg = suggest_min_speech_dbfs(finite, floor)
+    print(f"\nBruit de fond ≈ {floor:.0f} dBFS (par trame de 30 ms).")
+    if sugg is None:
+        print("Pas assez de voix pour conseiller un seuil : parle pendant l'enregistrement.")
+    else:
+        print(f"Seuil de parole conseillé : voice.min_speech_dbfs: {sugg:.0f}  "
+              "(une trame plus faible n'est pas prise pour de la voix).")
 
 
 if __name__ == "__main__":

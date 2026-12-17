@@ -34,17 +34,60 @@ perception:
 
 voice:
   enabled: true
-  whisper_model: small # small (rapide) | medium (plus précis, +1 Go VRAM)
-  whisper_device: cuda # cuda | cpu  (cpu libère ~0.8 Go de VRAM)
-  whisper_compute_type: int8
+  # Modèle : compare sur tes phrases avec `.\tasks.ps1 stt-test` (docs/VOIX.md).
+  whisper_model: small # small (~0,6 Go) | large-v3-turbo (~1,2 Go, bien plus juste) | medium (~1,5 Go)
+  whisper_device: cuda # cuda | cpu  (cpu libère la VRAM ; cuBLAS : `tasks.ps1 sync`)
+  whisper_compute_type: int8_float16 # GPU ; le repli CPU passe en int8
+  whisper_warmup: true # essai au démarrage : GPU utilisable ou repli CPU tout de suite
   language: fr
+  beam_size: 5 # 1 = plus rapide, 5 = plus juste
+  # Vocabulaire de l'agent : guide l'orthographe de Whisper (prompt) et corrige
+  # les mots très proches (« exploiteur de chier » -> « Explorateur de fichiers »).
+  vocabulary:
+    - Explorateur de fichiers
+    - Téléchargements
+    - Documents
+    - Bureau
+    - Images
+    - Musique
+    - Vidéos
+    - Bloc-notes
+    - Paramètres
+    - Chrome
+    - Firefox
+    - Edge
+    - Spotify
+    - YouTube
+    - Discord
+    - onglet
+    - fenêtre
+    - dossier
+    - fichier
+    - double-clic
+    - Allez
+    - oui
+    - non
+    - stop
+  use_prompt: true # vocabulaire passé à Whisper (initial_prompt)
+  corrections: true # corrige les groupes de mots très proches d'un terme du vocabulaire
+  aliases: # réponse entière mal comprise -> texte voulu
+    allait: Allez
+    allé: Allez
+    allée: Allez
+  normalize: true # amplifie chaque phrase (pic à -3 dBFS) avant Whisper : micro faible
+  max_gain_db: 30
   vad_aggressiveness: 2 # 0..3
   silence_ms: 600 # silence qui termine une phrase
-  speech_start_ms: 90 # voix continue nécessaire pour déclarer « parole détectée »
-  min_speech_ms: 250 # plus court que ça : ignoré (toux, clic)
+  speech_start_ms: 120 # voix continue nécessaire pour déclarer « parole détectée »
+  min_speech_ms: 300 # plus court que ça : ignoré (toux, clic)
+  # Une trame n'est de la parole que si webrtcvad le dit ET si elle dépasse le
+  # bruit de fond (mesuré en continu) de snr_db ET le plancher min_speech_dbfs.
+  snr_db: 12
+  min_speech_dbfs: -52 # `tasks.ps1 mic` affiche la valeur conseillée pour ton micro
+  tts_tail_ms: 400 # micro encore ignoré après la voix de l'agent (écho)
   input_device: # vide = micro par défaut ; sinon numéro ou partie du nom (voir tasks.ps1 mic)
   input_samplerate: # vide = fréquence native du micro (rééchantillonnée à 16 kHz)
-  level_log_s: 3 # affiche le niveau du micro toutes les N s (0 = jamais)
+  level_log_s: 10 # affiche le niveau du micro toutes les N s (0 = jamais)
   tts_engine: pyttsx3 # pyttsx3 (voix Windows, zéro install) | kokoro
 
 agent:

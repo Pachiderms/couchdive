@@ -118,16 +118,7 @@ def main() -> None:
     listener = None
     if cfg.voice.enabled:
         from couchdive.voice.stt import VoiceListener
-        v = cfg.voice
-        listener = VoiceListener(user_inputs, mute_event, v.whisper_model, v.whisper_device,
-                                 v.whisper_compute_type, v.language,
-                                 v.vad_aggressiveness, v.silence_ms,
-                                 input_device=v.input_device,
-                                 input_samplerate=v.input_samplerate,
-                                 speech_start_ms=v.speech_start_ms,
-                                 min_speech_ms=v.min_speech_ms,
-                                 level_log_s=v.level_log_s,
-                                 stop_event=stop_event)
+        listener = VoiceListener.from_config(cfg.voice, user_inputs, mute_event, stop_event)
         listener.start()
 
     # Overlay (thread principal)

@@ -5,7 +5,7 @@ import threading
 import numpy as np
 import pytest
 
-from couchdive.voice import stt
+from couchdive.voice import stt, whisper
 from couchdive.voice.audio import (
     FrameSplitter,
     is_cuda_load_error,
@@ -81,25 +81,91 @@ class _Seg:
 
 
 class _Whisper:
-    def __init__(self, fail=None):
-        self.fail = fail
+    def __init__(self, fail=None, warm_fail=None, text=" bonjour "):
+        self.fail, self.warm_fail, self.text = fail, warm_fail, text
+        self.calls = []
 
     def transcribe(self, audio, **kw):
+        self.calls.append(kw)
+        warm = kw.get("initial_prompt") is None and kw.get("beam_size") == 1 and len(audio) == 16000
+        if warm and self.warm_fail:
+            raise self.warm_fail
         if self.fail:
             raise self.fail
-        return [_Seg(" bonjour ")], None
+        return [_Seg(self.text)], None
 
 
-def test_transcription_repli_cpu_si_cuda_echoue(monkeypatch):
+def _fake_models(monkeypatch, cuda_model):
     loads = []
 
-    def fake_load(self, device, compute_type):
-        loads.append(device)
-        self.whisper_device = device
-        return _Whisper(RuntimeError("cublas64_12.dll is not found")) if device == "cuda" \
-            else _Whisper()
+    def fake_new(self, device, compute_type):
+        loads.append((device, compute_type))
+        return cuda_model if device == "cuda" else _Whisper()
 
-    monkeypatch.setattr(stt.VoiceListener, "_load_whisper", fake_load)
+    monkeypatch.setattr(whisper.Transcriber, "_new_model", fake_new)
+    return loads
+
+
+def test_essai_au_demarrage_repli_cpu_si_cublas_manque(monkeypatch):
+    loads = _fake_models(monkeypatch, _Whisper(warm_fail=RuntimeError(
+        "Library cublas64_12.dll is not found or cannot be loaded")))
+    msgs = []
+    t = whisper.Transcriber("small", "cuda", options=whisper.SttOptions(), log=msgs.append)
+    assert t.device == "cpu" and t.compute_type == "int8"
+    assert loads == [("cuda", "int8_float16"), ("cpu", "int8")]
+    assert any("tasks.ps1 sync" in m for m in msgs)       # message clair
+    assert t.transcribe(np.zeros(1600, dtype=np.int16)).text == "bonjour"
+
+
+def test_essai_reussi_reste_sur_cuda(monkeypatch):
+    loads = _fake_models(monkeypatch, _Whisper())
+    t = whisper.Transcriber("small", "cuda", log=lambda m: None)
+    assert t.device == "cuda" and loads == [("cuda", "int8_float16")]
+
+
+def test_transcription_repli_cpu_si_cuda_echoue_plus_tard(monkeypatch):
+    loads = _fake_models(monkeypatch, _Whisper(fail=RuntimeError("cublas64_12.dll is not found")))
+    t = whisper.Transcriber("small", "cuda", warmup=False, log=lambda m: None)
+    assert t.device == "cuda"
+    assert t.transcribe(np.zeros(1600, dtype=np.int16).tobytes()).text == "bonjour"
+    assert loads[-1] == ("cpu", "int8") and t.device == "cpu"
+
+
+def test_options_de_transcription():
+    o = whisper.SttOptions(vocabulary=["Téléchargements", "Chrome"], beam_size=5)
+    kw = o.transcribe_kwargs()
+    assert kw["language"] == "fr" and kw["beam_size"] == 5
+    assert kw["condition_on_previous_text"] is False and kw["vad_filter"] is False
+    assert "Téléchargements" in kw["initial_prompt"]
+    assert whisper.SttOptions(use_prompt=False).transcribe_kwargs()["initial_prompt"] is None
+
+
+def test_post_traitement(monkeypatch):
+    _fake_models(monkeypatch, _Whisper())
+    o = whisper.SttOptions(vocabulary=["Explorateur de fichiers", "Téléchargements", "Documents"],
+                           aliases={"allait": "Allez"})
+    t = whisper.Transcriber("small", "cuda", options=o, log=lambda m: None)
+    assert t.postprocess("Ouvre l'exploiteur de chier.").text == "Ouvre l'Explorateur de fichiers."
+    assert t.postprocess("Allait.").text == "Allez"
+    r = t.postprocess("Téléchargements, Documents, Explorateur de fichiers.")
+    assert r.text == "" and "inventée" in r.dropped                  # écho du prompt
+    assert t.postprocess("Sous-titres réalisés par la communauté d'Amara.org").text == ""
+    assert t.postprocess(" . ").dropped == "vide"
+
+
+def test_ecoute_construit_le_transcripteur(monkeypatch):
+    _fake_models(monkeypatch, _Whisper())
     vl = stt.VoiceListener(queue.Queue(), threading.Event(), device="cuda")
-    assert vl._transcribe(np.zeros(1600, dtype=np.int16).tobytes()) == "bonjour"
-    assert loads == ["cuda", "cpu"] and vl.whisper_device == "cpu"
+    assert vl.whisper_device == "cuda"
+    # Trame faible (-60 dBFS) : jamais de la parole, même si webrtcvad hésite.
+    quiet = (np.sin(np.arange(480) / 3) * 33).astype(np.int16).tobytes()
+    assert not vl.is_speech(quiet)
+
+
+def test_ecoute_depuis_la_config(monkeypatch):
+    from couchdive.config import VoiceCfg
+    _fake_models(monkeypatch, _Whisper())
+    vl = stt.VoiceListener.from_config(VoiceCfg(min_speech_dbfs=-45, tts_tail_ms=250),
+                                       queue.Queue(), threading.Event(), threading.Event())
+    assert vl.min_speech_dbfs == -45 and vl.tts_tail_s == 0.25
+    assert "Téléchargements" in vl.stt.options.vocabulary

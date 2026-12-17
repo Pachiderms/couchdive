@@ -17,13 +17,13 @@ CTX       ?= 8192
 SERVER_FLAGS ?= -ngl 99 -c $(CTX) -fa on --cache-type-k q8_0 --cache-type-v q8_0
 
 .DEFAULT_GOAL := help
-.PHONY: help sync test run run-voice run-no-overlay mic monitors calibrate eval-intent stats replay server vram clean
+.PHONY: help sync test run run-voice run-no-overlay mic stt-test monitors calibrate eval-intent stats replay server vram clean
 
 help: ## Affiche cette aide
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-15s %s\n", $$1, $$2}'
 
 sync: ## Installe les dépendances (uv sync)
-	$(UV) sync
+	$(UV) sync --extra cuda
 
 test: ## Lance les tests (pytest)
 	$(UV) run pytest -q
@@ -39,6 +39,9 @@ run-no-overlay: ## Lance l'agent sans voix ni overlay Qt — Windows
 
 mic: ## Teste le micro : liste les entrées, enregistre 5 s, affiche le niveau (DEVICE=n°)
 	$(UV) run python -m couchdive.voice.mic --config $(CONFIG) $(if $(DEVICE),--device "$(DEVICE)")
+
+stt-test: ## Reconnaissance vocale : compare les modèles Whisper sur tes phrases (WHISPER=small,medium RECORD=1)
+	$(UV) run python -m couchdive.voice.stt_test --config $(CONFIG) $(if $(WHISPER),--models $(WHISPER)) $(if $(RECORD),--record)
 
 monitors: ## Liste les écrans : numéros, tailles, positions, échelles — Windows
 	$(UV) run python -m couchdive.perception.monitors

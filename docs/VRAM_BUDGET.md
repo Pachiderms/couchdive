@@ -13,7 +13,7 @@ Estimations à vérifier sur ta machine avec `python scripts/check_vram.py`
 | Encodeur d'images (mmproj) | f16 (ou Q8 si dispo) | 0,6 – 1,3 Go |
 | Cache KV | contexte 8192, **q8_0** | ~0,6 Go |
 | Tampons de calcul (image ~1300 tokens) | — | 0,4 – 0,8 Go |
-| Whisper **small** | int8, CUDA | ~0,6 Go |
+| Whisper **small** | int8_float16, CUDA | ~0,6 Go (large-v3-turbo : ~1,2 Go, voir ci-dessous) |
 | Synthèse vocale | CPU | 0 Go |
 | **Total** | | **≈ 8,5 – 10,2 Go** |
 
@@ -71,6 +71,19 @@ envoyée ; **à mesurer**, ces chiffres ne sont pas relevés sur la machine) :
 - llama-server doit accepter plusieurs images dans un même message (c'est le cas
   des versions récentes de llama.cpp pour Qwen3-VL, **non vérifié ici**). S'il
   n'en lit qu'une, reste en `active`.
+
+## Taille de Whisper
+
+| Modèle | VRAM estimée (int8_float16, contexte CUDA compris) | Remarque |
+|---|---|---|
+| small | ~0,6 Go | rapide, nombreuses fautes sur les noms (« exploiteur de chier ») |
+| large-v3-turbo | ~1,1 – 1,4 Go | bien plus juste en français, 4 couches de décodeur : rapide |
+| medium | ~1,3 – 1,6 Go | plus lent que turbo pour une qualité proche |
+
+Passer de small à large-v3-turbo coûte ~0,6 – 0,8 Go : le total monte vers
+9,1 – 11 Go, à la limite du budget. Mesure réelle par `.\tasks.ps1 stt-test`
+(colonne VRAM, NVML) avec llama-server démarré. Si ça déborde : levier 2 ou 3
+ci-dessous, ou Whisper turbo sur CPU (plus lent, à mesurer avec le même banc).
 
 ## Leviers si ça déborde (du plus au moins efficace)
 

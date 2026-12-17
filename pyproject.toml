@@ -28,6 +28,10 @@ dependencies = [
 
 [project.optional-dependencies]
 kokoro = ["kokoro-onnx>=0.4"]
+# cuBLAS pour Whisper sur GPU sous Windows (ctranslate2 la charge à la 1re transcription).
+# Roue NVIDIA gratuite mais non libre : facultative, installée par `tasks.ps1 sync`.
+# < 12.9.3 : la 12.9.3.13 n'a pas de roue Windows.
+cuda = ["nvidia-cublas-cu12>=12.4,<12.9.3 ; sys_platform == 'win32'"]
 
 [project.scripts]
 couchdive = "couchdive.main:main"
