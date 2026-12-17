@@ -212,6 +212,34 @@ def describe_target(choice: WindowChoice, title_query: str = "") -> str:
     return text
 
 
+# --- fenêtre de l'agent (pur) ---------------------------------------------------------
+
+# Titre donné à la console de l'agent au démarrage : le Terminal Windows l'affiche comme
+# titre de sa fenêtre, ce qui permet de la reconnaître même quand il n'est pas un
+# processus parent de l'agent.
+AGENT_TITLE = "CouchDive (agent)"
+TERMINAL_PROCS = {"windowsterminal.exe", "conhost.exe", "openconsole.exe", "cmd.exe",
+                  "powershell.exe", "pwsh.exe", "wezterm-gui.exe", "alacritty.exe",
+                  "mintty.exe", "code.exe"}
+
+
+def is_agent_window(hwnd: int, pid: int, title: str, own_pids: set[int],
+                    own_hwnds: set[int]) -> bool:
+    """Fenêtre de l'agent : son processus ou un parent, la fenêtre du terminal relevée
+    au démarrage, ou une fenêtre qui porte le titre de la console de l'agent.
+
+    Constaté le 17/12 : PowerShell ouvert depuis le menu Démarrer est confié au Terminal
+    Windows (« terminal par défaut ») ; le Terminal n'est alors PAS un parent de
+    l'agent. Sa fenêtre passait pour une fenêtre ordinaire, au premier plan : l'agent y
+    lisait UIA et y tapait (ctrl+l, shell:downloads)."""
+    return (pid in own_pids or int(hwnd) in own_hwnds
+            or (AGENT_TITLE in (title or "")))
+
+
+def is_terminal_process(name: str) -> bool:
+    return (name or "").lower() in TERMINAL_PROCS
+
+
 # --- Windows (ctypes) -----------------------------------------------------------------
 
 SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE = 3, 6, 9
@@ -228,6 +256,62 @@ class WindowManager:
         self.max_windows = max_windows
         self.book = IdBook()
         self._own_pids: set[int] | None = None
+        self._own_hwnds: set[int] = set()
+
+    def mark_own_console(self) -> list[int]:
+        """À appeler au démarrage, avant toute action : titre la console de l'agent et
+        relève la fenêtre du terminal (celle du premier plan quand on lance l'agent,
+        si c'est un terminal). Renvoie les fenêtres retenues."""
+        import psutil
+        from ctypes import wintypes
+
+        user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+        try:
+            kernel32.SetConsoleTitleW(AGENT_TITLE)
+        except Exception:
+            pass
+        console = kernel32.GetConsoleWindow()
+        if console:
+            self._own_hwnds.add(int(console))
+        fg = user32.GetForegroundWindow()
+        if fg:
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+            try:
+                name = psutil.Process(pid.value).name()
+            except Exception:
+                name = ""
+            if pid.value in self.own_pids() or is_terminal_process(name):
+                self._own_hwnds.add(int(fg))
+        return sorted(self._own_hwnds)
+
+    def _title(self, hwnd) -> str:
+        user32 = ctypes.windll.user32
+        n = user32.GetWindowTextLengthW(hwnd)
+        if n <= 0:
+            return ""
+        buf = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(hwnd, buf, n + 1)
+        return buf.value
+
+    def is_own(self, hwnd) -> bool:
+        from ctypes import wintypes
+
+        if not hwnd:
+            return False
+        pid = wintypes.DWORD()
+        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return is_agent_window(int(hwnd), pid.value, self._title(hwnd), self.own_pids(),
+                               self._own_hwnds)
+
+    def own_window_at(self, x: int, y: int) -> bool:
+        """Le point (bureau virtuel) tombe-t-il sur une fenêtre de l'agent ?"""
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        hwnd = user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+        root = user32.GetAncestor(hwnd, 2) if hwnd else 0      # GA_ROOT
+        return self.is_own(root or hwnd)
 
     def list(self) -> list[WinInfo]:
         try:
@@ -282,7 +366,7 @@ class WindowManager:
                 return True
             pid = wintypes.DWORD()
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            if pid.value in own:
+            if is_agent_window(int(hwnd), pid.value, title, own, self._own_hwnds):
                 return True        # calque, console et terminal de l'agent
             try:
                 proc = psutil.Process(pid.value).name().lower()
@@ -301,10 +385,7 @@ class WindowManager:
         """Le premier plan est-il une fenêtre de l'agent (terminal où l'on tape) ?"""
         from ctypes import wintypes
 
-        user32 = ctypes.windll.user32
-        pid = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
-        return pid.value in self.own_pids()
+        return self.is_own(ctypes.windll.user32.GetForegroundWindow())
 
     def state(self, hwnd: int) -> tuple[bool, bool, bool, bool]:
         """(existe, réduite, agrandie, au premier plan)."""

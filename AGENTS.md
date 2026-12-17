@@ -224,7 +224,11 @@ pouvoir se mesurer :
   et `hit` (élément sous le clic) sont dans `logs/steps.csv`.
 - **Terminal de l'agent au premier plan** (commande tapée) : UIA lit la plus
   haute des autres fenêtres (`Agent._target_window`), et une frappe la met
-  d'abord au premier plan ; sinon les touches iraient dans le terminal.
+  d'abord au premier plan ; sinon les touches iraient dans le terminal. Le Terminal
+  Windows n'est pas toujours un parent de l'agent (PowerShell lancé du menu Démarrer) :
+  `WindowManager.mark_own_console()` (au démarrage) titre la console `AGENT_TITLE` et
+  relève la fenêtre du premier plan. Une frappe (sauf raccourci avec Win) tant que le
+  terminal reste devant, ou un clic sur lui, n'est jamais exécuté (`terminal_agent`).
 - **État affirmé sans preuve** (« on est dans Téléchargements », « déjà en pause ») :
   la capture est réduite (2560 px -> 1280) et ne montre qu'un écran. Le prompt reçoit
   d'abord l'« état lu par Windows » (`prompts.state_text` : fenêtre au premier plan et

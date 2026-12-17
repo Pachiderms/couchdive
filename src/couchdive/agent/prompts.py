@@ -66,6 +66,10 @@ Règles :
 - Explorateur : pour aller dans un dossier, hotkey ctrl+l puis type avec submit true :
   le chemin, ou shell:downloads (Téléchargements), shell:desktop (Bureau),
   shell:personal (Documents), shell:my pictures (Images), shell:my music, shell:my video.
+- Avant d'ouvrir une application, regarde la liste des fenêtres : si elle y est déjà,
+  mets-la au premier plan (window focus) au lieu d'en ouvrir une autre. N'ouvre jamais
+  deux fois la même chose : quand le résultat observé annonce sa nouvelle fenêtre, elle
+  est ouverte.
 - Ne ferme JAMAIS une fenêtre que l'utilisateur n'a pas demandé de fermer, même celle
   que tu viens d'ouvrir. Une fermeture par réponse ; vérifie la liste avant la suivante.
 - Ouvrir un fichier ou un programme : quand le résultat observé annonce « nouvelle

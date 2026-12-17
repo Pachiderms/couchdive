@@ -202,3 +202,24 @@ de chaque étape et `tasks.ps1 replay`.
 3. Dire un mot isolé : « Je n'ai pas compris » sans appel au modèle.
 4. Après une fausse réponse, « Non, … » : la demande est reprise et vérifiée.
 5. `.\tasks.ps1 replay` : rejoue la dernière étape (image + texte affichés).
+
+## Touches tapées dans le terminal de l'agent (17/12, après les PR 25 à 27)
+
+Signalé : pour « va dans les téléchargements », 4 Explorateurs ouverts, puis ctrl+l,
+ctrl+e et « shell:downloads » tapés dans le terminal de l'agent, et « je tourne en rond ».
+
+Cause probable (déduite du code et du journal, non vérifiée sous Windows) : PowerShell
+lancé depuis le menu Démarrer est confié au Terminal Windows, qui n'est alors pas un
+processus parent de l'agent. Sa fenêtre n'était pas reconnue comme celle de l'agent :
+elle apparaissait comme une fenêtre ordinaire, active, UIA la lisait et les touches
+y partaient. Ne voyant aucun effet, le modèle rouvrait l'Explorateur.
+
+Correctifs : titre `CouchDive (agent)` donné à la console au démarrage et fenêtre du
+premier plan relevée à ce moment ; ces fenêtres sont exclues de la liste ; aucune
+frappe tant que le terminal reste devant (après tentative de mise au premier plan de
+la cible), aucun clic sur lui (`terminal_agent` dans steps.csv) ; règle « ne rouvre pas
+une application déjà ouverte : window focus ».
+
+À vérifier sous Windows : au démarrage, la ligne « [fenêtres] terminal de l'agent : […] »
+donne un numéro ; « ouvre l'explorateur » puis « va dans les téléchargements » ouvre un
+seul Explorateur et y tape ctrl+l / shell:downloads ; rien n'apparaît dans le terminal.

@@ -489,6 +489,16 @@ class Agent:
             t.lap()   # ne pas compter le temps de confirmation dans exec_s
             ref = self._reference(snap)          # écran juste avant d'agir
             focused = self._focus_target_for_keys(a, target)
+            # Jamais de frappe dans le terminal de l'agent, ni de clic dessus : les touches
+            # (ctrl+l, shell:downloads…) y deviendraient des commandes.
+            blocked = self._agent_window_in_the_way(a, pos)
+            if blocked:
+                history.append(f"{i}: non exécuté : {blocked}. Mets d'abord la bonne fenêtre "
+                               "au premier plan (action window focus) ou ouvre-la.")
+                self.metrics.log(task_id=task_id, step=i, capture_s=capture_s, uia_s=uia_s,
+                                 model_s=round(model_s, 3), action="terminal_agent",
+                                 ok=False, error=blocked[:200], media_s=media_s, **uia_info)
+                continue
             try:
                 if choice is not None:
                     self.windows.apply(a.op, choice.win)
@@ -637,6 +647,30 @@ class Agent:
         except Exception as e:
             print(f"[fenêtres] premier plan impossible avant la frappe : {e}", flush=True)
             return ""
+
+    def _agent_window_in_the_way(self, a, pos) -> str:
+        """Raison de ne pas exécuter, ou "" : frappe alors que le terminal de l'agent est
+        toujours au premier plan (même après la mise au premier plan de la cible), ou
+        clic sur sa fenêtre. Les raccourcis avec la touche Windows vont au bureau."""
+        from couchdive.agent.actions import Hotkey, TypeText
+
+        if self.windows is None:
+            return ""
+        try:
+            if isinstance(a, (TypeText, Hotkey)):
+                if isinstance(a, Hotkey) and any(k.lower() in ("win", "cmd", "super")
+                                                  for k in a.keys):
+                    return ""
+                if self._own_foreground():
+                    return ("le terminal de l'agent est au premier plan : les touches "
+                            "n'ont pas été envoyées")
+            elif isinstance(a, Click) and pos is not None:
+                at = getattr(self.windows, "own_window_at", None)
+                if at is not None and at(*pos):
+                    return "le point tombe sur le terminal de l'agent"
+        except Exception:
+            return ""
+        return ""
 
     def _choose_window(self, a: WindowAction, wins: list):
         from couchdive.control.windows import WindowChoice, resolve_window
