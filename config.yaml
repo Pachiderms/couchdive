@@ -1,4 +1,4 @@
-# Configuration de skylocal — budget VRAM détaillé dans docs/VRAM_BUDGET.md
+# Configuration de couchdive — budget VRAM détaillé dans docs/VRAM_BUDGET.md
 
 model:
   base_url: http://127.0.0.1:8080/v1   # llama-server (scripts/start_llama_server.ps1)

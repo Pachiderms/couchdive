@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import time
 
-from skylocal.agent.actions import Action, Click, Hotkey, Point, Scroll, TypeText, Wait
-from skylocal.control.coords import model_to_screen
-from skylocal.perception.screen import Frame
-from skylocal.perception.uia import UIElement
+from couchdive.agent.actions import Action, Click, Hotkey, Point, Scroll, TypeText, Wait
+from couchdive.control.coords import model_to_screen
+from couchdive.perception.screen import Frame
+from couchdive.perception.uia import UIElement
 
 
 class Executor:

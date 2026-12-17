@@ -12,10 +12,10 @@ import queue
 import threading
 import uuid
 
-from skylocal.agent.actions import Done, ParseError, Point, Say, Step, parse_step
-from skylocal.agent.prompts import build_messages
-from skylocal.config import Config
-from skylocal.control.safety import Decision
+from couchdive.agent.actions import Done, ParseError, Point, Say, Step, parse_step
+from couchdive.agent.prompts import build_messages
+from couchdive.config import Config
+from couchdive.control.safety import Decision
 
 STOP_WORDS = ("stop", "arrête", "arrete", "annule", "stoppe")
 YES_WORDS = ("oui", "vas-y", "vas y", "ok", "confirme", "d'accord", "yes")
@@ -51,7 +51,7 @@ class Agent:
 
     # --- boucle -----------------------------------------------------------------
     def run_task(self, goal: str) -> str:
-        from skylocal.utils.metrics import Timer
+        from couchdive.utils.metrics import Timer
 
         self.stop_event.clear()
         task_id = uuid.uuid4().hex[:8]

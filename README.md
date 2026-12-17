@@ -43,8 +43,8 @@ uv sync
 .\scripts\start_llama_server.ps1
 
 # Terminal 2
-uv run skylocal                 # voix + overlay
-uv run skylocal --no-voice      # commandes tapées seulement (pour déboguer)
+uv run couchdive                 # voix + overlay
+uv run couchdive --no-voice      # commandes tapées seulement (pour déboguer)
 ```
 
 **Double Échap** arrête l'agent à tout moment. Dire « stop » ou « arrête » aussi.
@@ -53,7 +53,7 @@ Parler pendant une tâche ajoute une consigne (« non, plutôt dans le dossier D
 ## Structure
 
 ```
-src/skylocal/
+src/couchdive/
   main.py               threads, assemblage des composants
   config.py             schéma de config.yaml
   agent/loop.py         ★ boucle principale

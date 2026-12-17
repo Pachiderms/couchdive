@@ -34,12 +34,11 @@ La capture suivante sert de vérification.
 
 ## État du dépôt
 
-Le code de départ est le squelette **skylocal** (paquet Python `skylocal`,
-commande `skylocal`). Le nom du paquet n'a pas encore été renommé en CouchDive :
-ne le renomme pas sans qu'on te le demande.
+Le code vient du squelette « skylocal », renommé en **couchdive** : paquet
+Python `couchdive`, commande `couchdive`.
 
 ```
-src/skylocal/
+src/couchdive/
   main.py               threads, assemblage des composants, DPI awareness
   config.py             schéma pydantic de config.yaml
   agent/loop.py         boucle principale (percevoir → décider → garde-fous → agir)
@@ -73,9 +72,9 @@ Sur la machine Windows uniquement :
 
 ```powershell
 .\scripts\start_llama_server.ps1   # terminal 1 : llama-server sur 127.0.0.1:8080
-uv run skylocal                    # terminal 2 : voix + overlay
-uv run skylocal --no-voice         # commandes tapées (débogage)
-uv run skylocal --no-overlay       # sans Qt
+uv run couchdive                    # terminal 2 : voix + overlay
+uv run couchdive --no-voice         # commandes tapées (débogage)
+uv run couchdive --no-overlay       # sans Qt
 python scripts/check_vram.py [--watch]
 ```
 
