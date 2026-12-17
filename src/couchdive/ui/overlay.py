@@ -1,7 +1,11 @@
 """Calques transparents, un par écran, toujours au premier plan et « traversables ».
 
 Affiche la cible de la prochaine action (cercle + étiquette) sur l'écran qui la
-contient, et une barre de statut sur l'écran principal. Les autres threads
+contient, et un panneau de statut sur l'écran principal. Le panneau grandit avec
+le texte (réponse de l'agent) jusqu'à un maximum relatif à son écran, puis fait
+défiler le texte ou le coupe (`ui/layout.py`, réglages `overlay` de config.yaml).
+Il est dessiné dans le calque plein écran : aucune fenêtre ne bouge ni ne prend
+le focus, et les clics le traversent comme le reste du calque. Les autres threads
 communiquent avec eux via `OverlayBridge` (signaux Qt thread-safe).
 
 Repères : les cibles arrivent en pixels physiques du bureau virtuel de Windows
@@ -12,11 +16,19 @@ et l'échelle (devicePixelRatio) de son écran.
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QObject, QPointF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+import time
+
+from PyQt6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
 from PyQt6.QtWidgets import QApplication, QWidget
 
+from couchdive.config import OverlayCfg
 from couchdive.perception.monitors import Monitor, to_local_logical
+from couchdive.ui.layout import Panel, PanelStyle, elide_to_fit, fit_panel, scroll_offset
+
+# Texte coupé en lignes sur les espaces, aligné en haut à gauche.
+_TEXT_FLAGS = (Qt.AlignmentFlag.AlignLeft.value | Qt.AlignmentFlag.AlignTop.value
+               | Qt.TextFlag.TextWordWrap.value)
 
 
 class OverlayBridge(QObject):
@@ -37,8 +49,10 @@ def _monitors_or_empty() -> list[Monitor]:
 class ScreenOverlay(QWidget):
     """Calque d'un seul écran."""
 
-    def __init__(self, screen, monitor: Monitor | None, show_status: bool):
+    def __init__(self, screen, monitor: Monitor | None, show_status: bool,
+                 cfg: OverlayCfg | None = None):
         super().__init__()
+        self.cfg = cfg or OverlayCfg()
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -63,6 +77,20 @@ class ScreenOverlay(QWidget):
             self.phys_size = (round(geo.width() * self.dpr), round(geo.height() * self.dpr))
         self.target: tuple[float, float, str] | None = None
         self.status = ""
+        c = self.cfg
+        self.status_font = QFont("Segoe UI")
+        self.status_font.setPointSizeF(c.status_font_pt)
+        self._metrics = QFontMetricsF(self.status_font)
+        self.style = PanelStyle(min_width=c.status_min_width, min_height=c.status_min_height,
+                                max_width_ratio=c.status_max_width_ratio,
+                                max_height_ratio=c.status_max_height_ratio,
+                                padding=c.status_padding, bottom_margin=c.status_bottom_margin)
+        self.panel: Panel | None = None
+        self.shown_text = ""             # texte affiché (coupé avec « … » si besoin)
+        self._scroll_t0 = time.monotonic()
+        # Défilement : ne tourne que si le texte déborde (rien à faire sinon).
+        self._scroll_timer = QTimer(self, interval=33)
+        self._scroll_timer.timeout.connect(self.update)
 
     def contains_physical(self, x: int, y: int) -> bool:
         ox, oy = self.origin
@@ -79,8 +107,67 @@ class ScreenOverlay(QWidget):
         self.update()
 
     def set_status(self, text: str) -> None:
-        self.status = text
+        if text != self.status:
+            self.status = text
+            self._scroll_t0 = time.monotonic()
+        self.relayout()
         self.update()
+
+    # --- panneau de statut ---------------------------------------------------------
+
+    def measure_text(self, text: str, width: float) -> tuple[float, float]:
+        """Taille du texte coupé en lignes à `width` pixels logiques."""
+        r = self._metrics.boundingRect(QRectF(0, 0, max(width, 1.0), 1e6), _TEXT_FLAGS, text)
+        return r.width(), r.height()
+
+    def relayout(self) -> None:
+        """Recalcule le panneau pour le texte et la taille actuels de l'écran.
+        Texte vide : pas de panneau (retour à rien, puis au minimum au texte suivant)."""
+        text = self.status.strip() if self.show_status else ""
+        if not text:
+            self.panel, self.shown_text = None, ""
+            self._scroll_timer.stop()
+            return
+        panel = fit_panel(self.width(), self.height(),
+                          lambda w: self.measure_text(text, w), self.style)
+        shown = text
+        if panel.overflow > 0 and self.cfg.status_overflow == "ellipsis":
+            shown = elide_to_fit(text, lambda s: self.measure_text(s, panel.text_width)[1]
+                                 <= panel.text_height + 0.5)
+        self.panel, self.shown_text = panel, shown
+        scrolling = panel.overflow > 0 and self.cfg.status_overflow == "scroll"
+        if scrolling and not self._scroll_timer.isActive():
+            self._scroll_timer.start()
+        elif not scrolling:
+            self._scroll_timer.stop()
+
+    def current_scroll(self) -> float:
+        p = self.panel
+        if p is None or p.overflow <= 0 or self.cfg.status_overflow != "scroll":
+            return 0.0
+        return scroll_offset(time.monotonic() - self._scroll_t0, p.overflow,
+                             self.cfg.status_scroll_speed, self.cfg.status_scroll_pause_s)
+
+    def resizeEvent(self, event) -> None:      # changement de résolution ou d'écran
+        super().resizeEvent(event)
+        self.relayout()
+
+    def _paint_status(self, p: QPainter) -> None:
+        panel = self.panel
+        if panel is None:
+            return
+        pad = self.style.padding
+        p.fillRect(QRectF(panel.x, panel.y, panel.width, panel.height), QColor(20, 20, 20, 190))
+        p.setFont(self.status_font)
+        p.setPen(QColor(255, 255, 255))
+        clip = QRectF(panel.x + pad, panel.y + pad, panel.text_width, panel.text_height)
+        p.save()
+        p.setClipRect(clip)
+        offset = self.current_scroll()
+        p.drawText(QRectF(clip.x(), clip.y() - offset, clip.width(),
+                          max(panel.content_height, clip.height()) + 2),
+                   _TEXT_FLAGS, self.shown_text)
+        p.restore()
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
@@ -93,31 +180,28 @@ class ScreenOverlay(QWidget):
                 p.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
                 p.drawText(QPointF(x + 28, y - 10), label)
         if self.show_status:
-            p.setFont(QFont("Segoe UI", 11))
-            w, h = self.width(), self.height()
-            p.fillRect(w // 2 - 360, h - 70, 720, 34, QColor(20, 20, 20, 190))
-            p.setPen(QColor(255, 255, 255))
-            p.drawText(w // 2 - 350, h - 47, self.status[:110])
+            self._paint_status(p)
         p.end()
 
 
 class Overlay(QObject):
     """Un calque par écran ; s'utilise comme l'ancien calque unique (`show()`)."""
 
-    def __init__(self, bridge: OverlayBridge):
+    def __init__(self, bridge: OverlayBridge, cfg: OverlayCfg | None = None):
         super().__init__()
         monitors = {m.device.upper(): m for m in _monitors_or_empty()}
         primary = QApplication.primaryScreen()
         self.layers: list[ScreenOverlay] = []
         for screen in QApplication.screens():
             mon = monitors.get((screen.name() or "").upper())   # Qt : \\.\DISPLAYn
-            self.layers.append(ScreenOverlay(screen, mon, show_status=screen is primary))
+            self.layers.append(ScreenOverlay(screen, mon, show_status=screen is primary,
+                                             cfg=cfg))
         if not any(layer.show_status for layer in self.layers) and self.layers:
             self.layers[0].show_status = True
 
         self.status = "Prêt — parle ou tape une commande. Double Échap ou Ctrl+C = arrêt."
         for layer in self.layers:
-            layer.status = self.status
+            layer.set_status(self.status)
         self._fade = QTimer(self, singleShot=True, interval=1500)
         self._fade.timeout.connect(self._clear)
 

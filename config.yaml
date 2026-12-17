@@ -90,6 +90,17 @@ safety:
 
 overlay:
   enabled: true
+  # Panneau de statut : grandit avec la réponse de l'agent (pixels logiques Qt).
+  status_font_pt: 11
+  status_min_width: 420
+  status_min_height: 34
+  status_max_width_ratio: 0.6 # maximum : part de la largeur de l'écran du panneau
+  status_max_height_ratio: 0.4 # maximum : part de la hauteur de cet écran
+  status_padding: 8
+  status_bottom_margin: 36
+  status_overflow: scroll # au-delà du maximum : scroll (défilement auto) ou ellipsis (« … »)
+  status_scroll_speed: 40 # pixels par seconde
+  status_scroll_pause_s: 1.5 # pause en haut et en bas avant de repartir
 
 metrics:
   csv_path: logs/steps.csv # une ligne par étape (latences, résultat observé)

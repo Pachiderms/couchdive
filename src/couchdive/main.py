@@ -136,7 +136,7 @@ def main() -> None:
         from couchdive.ui.overlay import Overlay, OverlayBridge
         app = QApplication(sys.argv)
         bridge = OverlayBridge()
-        overlay_widget = Overlay(bridge)
+        overlay_widget = Overlay(bridge, cfg.overlay)
         overlay_widget.show()
         # Qt bloque le thread principal : sans ce minuteur, Python ne traiterait jamais
         # Ctrl+C. Il sert aussi à fermer Qt quand l'arrêt est demandé d'un autre thread.
