@@ -245,3 +245,21 @@ l'agent ouvrait déjà les dossiers (ctrl+l, shell:downloads) quand il voyait l'
 À vérifier sous Windows : l'Explorateur apparaît dans la liste (fichier .json de
 `logs/debug/steps`) ; « va dans les téléchargements » avec Firefox devant : l'agent
 utilise l'Explorateur déjà ouvert.
+
+## Sortie des terminaux invisible (17/12, après la PR 29)
+
+Signalé : après `ls` ou `cat` dans Git Bash ou WSL, l'agent répond « ls n'affiche rien ».
+
+Constaté : les fenêtres de Git Bash (mintty.exe) et du Terminal WSL étaient bien dans
+la liste des fenêtres du .json précédent (le filtrage du terminal de l'agent ne les
+touche pas). Avec `perception.monitors: all`, chaque écran de 2560 px est envoyé en
+1024 px : le texte d'un terminal y fait 5 à 6 px de haut (hypothèse : illisible pour le
+modèle). Aucune lecture du texte par Windows n'existait.
+
+Correctif : pour un terminal (Terminal Windows, console) ou le Bloc-notes au premier
+plan, le texte visible est lu par UIA (TextPattern) et ses 30 dernières lignes vont dans
+l'« état lu par Windows ». mintty n'a pas d'accessibilité : le prompt dit que son texte
+est illisible (utiliser Git Bash dans le Terminal Windows pour qu'il soit lu).
+
+À vérifier sous Windows : `ls` dans le Terminal WSL, puis « que montre le terminal ? » ;
+la colonne `text_n` de logs/steps.csv est non nulle et le .json contient la sortie.

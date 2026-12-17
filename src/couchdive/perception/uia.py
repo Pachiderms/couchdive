@@ -62,6 +62,27 @@ def format_elements(elements: list[UIElement]) -> str:
                      + (f" ({e.hint})" if e.hint else "") for e in elements)
 
 
+# Programmes dont le texte affiché est lu par UIA (TextPattern) et donné au modèle :
+# leur texte est trop petit pour être lu sur la capture réduite (constaté le 17/12 :
+# « ls n'affiche rien » alors que la sortie était à l'écran).
+TEXT_PROCS = {"windowsterminal.exe", "conhost.exe", "openconsole.exe", "cmd.exe",
+              "powershell.exe", "pwsh.exe", "notepad.exe"}
+# Terminaux sans accessibilité : leur texte ne peut pas être lu par Windows.
+NO_TEXT_PROCS = {"mintty.exe", "alacritty.exe", "wezterm-gui.exe"}
+
+
+def tail_text(text: str, max_lines: int = 30, max_chars: int = 2500) -> str:
+    """Dernières lignes non vides d'un texte de terminal (sans les blancs de fin)."""
+    lines = [ln.rstrip() for ln in (text or "").replace("\r\n", "\n").replace("\r", "\n")
+             .split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    out = "\n".join(lines[-max_lines:]).strip("\n")
+    if len(out) > max_chars:
+        out = "…" + out[-max_chars:]
+    return out
+
+
 def foreground_process_name() -> str:
     try:
         import psutil
@@ -142,6 +163,39 @@ class UIAReader:
         r = info.rectangle
         return Node(info.name or "", info.control_type or "", bool(info.visible),
                     bool(info.enabled), (r.left, r.top, r.right, r.bottom))
+
+    def read_text(self, hwnd: int, budget_s: float = 0.3, max_nodes: int = 200) -> str:
+        """Texte visible de la fenêtre (TextPattern UIA : Terminal Windows, console,
+        Bloc-notes). Cherche le premier élément qui le fournit ; "" sinon."""
+        try:
+            from pywinauto.uia_element_info import UIAElementInfo  # Windows uniquement
+            from pywinauto.uia_defines import get_elem_interface
+        except Exception:
+            return ""
+        t0 = time.perf_counter()
+        queue = deque([UIAElementInfo(hwnd)])
+        seen = 0
+        while queue and seen < max_nodes and time.perf_counter() - t0 < budget_s:
+            info = queue.popleft()
+            seen += 1
+            try:
+                iface = get_elem_interface(info.element, "Text")
+            except Exception:
+                iface = None
+            if iface is not None:
+                try:
+                    ranges = iface.GetVisibleRanges()
+                    parts = [ranges.GetElement(k).GetText(-1) for k in range(ranges.Length)]
+                    text = "\n".join(parts)
+                except Exception:
+                    text = iface.DocumentRange.GetText(20000)
+                if text and text.strip():
+                    return text
+            try:
+                queue.extend(info.children())
+            except Exception:
+                pass
+        return ""
 
     def snapshot(self, hwnd: int | None = None) -> list[UIElement]:
         """Éléments de la fenêtre `hwnd` (par défaut : celle du premier plan)."""

@@ -34,6 +34,8 @@ class PerceptionCfg(BaseModel):
     uia_time_budget_s: float = 0.5  # lecture de l'arbre UIA coupée ici (éléments trouvés gardés)
     list_windows: bool = True      # liste des fenêtres ouvertes dans le prompt (action window)
     max_windows: int = 15
+    read_window_text: bool = True  # texte des terminaux et du Bloc-notes lu par UIA
+    window_text_lines: int = 30
     read_media: bool = True        # état lecture/pause lu par Windows (action media)
     media_timeout_s: float = 0.5
 

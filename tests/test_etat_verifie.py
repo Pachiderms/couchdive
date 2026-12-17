@@ -259,3 +259,54 @@ def test_message_de_boucle_avec_le_blocage():
          "n'ont pas été envoyées. Mets d'abord la bonne fenêtre au premier plan"]
     assert "Bloqué : le terminal de l'agent est au premier plan" in loop_message(h)
     assert loop_message(["0: ok"]).endswith("préciser ?")
+
+
+# --- texte des terminaux (17/12) --------------------------------------------------------
+
+def test_dernieres_lignes_du_terminal():
+    from couchdive.perception.uia import tail_text
+
+    text = "$ ls\r\nREADME.md  src\r\n$ \r\n\r\n   \r\n"
+    assert tail_text(text) == "$ ls\nREADME.md  src\n$"
+    assert tail_text("\n".join(str(k) for k in range(100)), max_lines=3) == "97\n98\n99"
+    assert tail_text("x" * 50, max_chars=10) == "…" + "x" * 10
+
+
+def test_texte_du_terminal_dans_le_prompt():
+    term = WinInfo(7, "pachiderms@pc: ~", "windowsterminal.exe", active=True)
+    t = state_text(term, None, "$ ls\nREADME.md  src")
+    assert "Texte affiché dans cette fenêtre" in t and "README.md  src" in t
+    bash = WinInfo(8, "UCRT64:/c/Users", "mintty.exe", active=True)
+    assert "illisible par Windows (mintty.exe)" in state_text(bash, None, "")
+
+
+class UiaText:
+    last_status = "complet"
+
+    def __init__(self, text):
+        self.text, self.read = text, []
+
+    def snapshot(self, hwnd=None):
+        return []
+
+    def read_text(self, hwnd):
+        self.read.append(hwnd)
+        return self.text
+
+
+def test_boucle_donne_la_sortie_du_terminal_au_modele():
+    ws = number([WinInfo(7, "pachiderms@pc: ~", "windowsterminal.exe", active=True)])
+    uia = UiaText("$ ls\nREADME.md  src\n$ ")
+    model = Model(("lire", {"type": "say", "text": "README.md et src."}))
+    a, _, met = agent(model, uia=uia, windows=_Wins(ws))
+    a.run_task("que montre le terminal ?")
+    assert uia.read == [7] and "README.md  src" in model.texts[0]
+
+
+def test_pas_de_lecture_du_texte_d_un_navigateur():
+    ws = number([WinInfo(4, "YouTube", "firefox.exe", active=True)])
+    uia = UiaText("page entière")
+    model = Model(("?", {"type": "say", "text": "ok"}))
+    a, _, _ = agent(model, uia=uia, windows=_Wins(ws))
+    a.run_task("que vois-tu ?")
+    assert uia.read == [] and "page entière" not in model.texts[0]

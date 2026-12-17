@@ -283,7 +283,8 @@ class Agent:
                 elements = self.uia.snapshot(target.hwnd)
             else:
                 elements = self.uia.snapshot()
-            uia_info = {"uia_n": len(elements),
+            window_text = self._window_text(target)
+            uia_info = {"uia_n": len(elements), "text_n": len(window_text or ""),
                         "uia_status": getattr(self.uia, "last_status", "") if self.uia else ""}
             uia_s = t.lap()
             media = self._read_media()
@@ -295,7 +296,8 @@ class Agent:
                                       self.cfg.perception.jpeg_quality,
                                       reply_only=reply_only, previous=previous,
                                       act_only=act_first and i == 0,
-                                      windows=wins, foreground=target, media=media)
+                                      windows=wins, foreground=target, media=media,
+                                      window_text=window_text)
             fmt = (response_format(reply_only, act_first and i == 0) if structured else None)
             out = self._complete(messages, fmt)
             if out is None:
@@ -649,6 +651,25 @@ class Agent:
             return self.windows.list()
         except Exception:
             return []
+
+    def _window_text(self, target) -> str | None:
+        """Dernières lignes du texte affiché par la fenêtre de travail, si c'est un
+        terminal ou le Bloc-notes ; "" si illisible ; None si sans objet."""
+        from couchdive.perception.uia import NO_TEXT_PROCS, TEXT_PROCS, tail_text
+
+        p = self.cfg.perception
+        if not p.read_window_text or target is None or not self.uia:
+            return None
+        proc = (getattr(target, "process", "") or "").lower()
+        if proc in NO_TEXT_PROCS:
+            return ""
+        reader = getattr(self.uia, "read_text", None)
+        if proc not in TEXT_PROCS or reader is None:
+            return None
+        try:
+            return tail_text(reader(target.hwnd), p.window_text_lines)
+        except Exception:
+            return ""
 
     def _read_media(self) -> list | None:
         """Sessions média lues par Windows ; None si la lecture est désactivée."""

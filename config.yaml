@@ -29,6 +29,8 @@ perception:
   uia_time_budget_s: 0.5 # lecture de l'arbre coupée ici ; ce qui est lu est gardé (uia_status)
   list_windows: true # liste des fenêtres ouvertes envoyée au modèle (action window)
   max_windows: 15
+  read_window_text: true # sortie des terminaux (Terminal Windows, console) et texte du Bloc-notes, lue par UIA
+  window_text_lines: 30 # dernières lignes données au modèle
   read_media: true # état lecture/pause lu par Windows (Spotify, YouTube…) : action media
   media_timeout_s: 0.5
 
