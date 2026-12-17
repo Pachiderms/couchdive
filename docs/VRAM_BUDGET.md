@@ -13,11 +13,11 @@ Estimations à vérifier sur ta machine avec `python scripts/check_vram.py`
 | Encodeur d'images (mmproj) | f16 (ou Q8 si dispo) | 0,6 – 1,3 Go |
 | Cache KV | contexte 8192, **q8_0** | ~0,6 Go |
 | Tampons de calcul (image ~1300 tokens) | — | 0,4 – 0,8 Go |
-| Whisper **small** | int8_float16, CUDA | ~0,6 Go (large-v3-turbo : ~1,2 Go, voir ci-dessous) |
+| Whisper **large-v3-turbo** | int8_float16, CUDA | ~1,0 Go (mesuré, voir ci-dessous) |
 | Synthèse vocale | CPU | 0 Go |
-| **Total** | | **≈ 8,5 – 10,2 Go** |
+| **Total** | | **≈ 8,9 – 10,6 Go** |
 
-Marge restante : ~2 Go. C'est confortable tant que tu ne lances pas un jeu
+Marge restante : ~1,5 Go. C'est confortable tant que tu ne lances pas un jeu
 ou un autre modèle en parallèle.
 
 ## Calcul du cache KV (pour adapter)
@@ -74,20 +74,26 @@ envoyée ; **à mesurer**, ces chiffres ne sont pas relevés sur la machine) :
 
 ## Taille de Whisper
 
-| Modèle | VRAM estimée (int8_float16, contexte CUDA compris) | Remarque |
-|---|---|---|
-| small | ~0,6 Go | rapide, nombreuses fautes sur les noms (« exploiteur de chier ») |
-| large-v3-turbo | ~1,1 – 1,4 Go | bien plus juste en français, 4 couches de décodeur : rapide |
-| medium | ~1,3 – 1,6 Go | plus lent que turbo pour une qualité proche |
+Mesure réelle du 17/12/2026 (`tasks.ps1 stt-test`, 14 phrases, RTX 4070 Super,
+int8_float16, réglage `nouveau`). VRAM = hausse de la mémoire GPU (NVML) au
+chargement ; le 1er modèle chargé paie aussi le contexte CUDA (~0,14 Go).
 
-Passer de small à large-v3-turbo coûte ~0,6 – 0,8 Go : le total monte vers
-9,1 – 11 Go, à la limite du budget. Mesure réelle par `.\tasks.ps1 stt-test`
-(colonne VRAM, NVML) avec llama-server démarré. Si ça déborde : levier 2 ou 3
-ci-dessous, ou Whisper turbo sur CPU (plus lent, à mesurer avec le même banc).
+| Modèle | Mots corrects | Phrases exactes | Latence médiane / max | VRAM |
+|---|---|---|---|---|
+| small | 87 % | 10/14 | 0,11 / 0,17 s | 0,33 Go (+ contexte : 0,47 Go) |
+| medium | 91 % | 12/14 | 0,19 / 0,32 s | 0,97 Go |
+| **large-v3-turbo** (défaut) | 91 % | 12/14 | 0,12 / 0,15 s | 0,87 Go (+ contexte : ~1,0 Go) |
+
+large-v3-turbo est aussi juste que medium, presque aussi rapide que small, et
+coûte ~0,5 Go de plus que small. Les 2 phrases ratées restantes : « Double-clique »
+écrit « Double-clic » (même sens pour l'agent) et une phrase dite deux fois (voir
+`docs/VOIX.md`). Si la VRAM déborde : `whisper_model: small` (-0,5 Go) ou les
+leviers ci-dessous.
 
 ## Leviers si ça déborde (du plus au moins efficace)
 
-1. **Whisper sur CPU** (`whisper_device: cpu`) : -0,6 Go, +0,3–0,6 s de transcription.
+1. **Whisper small** (`whisper_model: small`) : -0,5 Go, 87 % de mots corrects au lieu de 91 %.
+   **Whisper sur CPU** (`whisper_device: cpu`) : -1 Go, transcription bien plus lente (à mesurer avec `stt-test -Whisper small`).
 2. **Réduire `max_width`** (1280 -> 1024) : moins de tokens visuels, cache et tampons plus petits.
 3. **Contexte 6144** au lieu de 8192.
 4. **Modèle 4B** (GUI-Owl-1.5-4B, Holo2-4B) : -2,5 Go, mais moins bon en planification.

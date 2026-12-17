@@ -5,7 +5,7 @@
   message clair si le GPU est inutilisable (repli sur le CPU).
 - Avant Whisper : normalisation du niveau (micro faible), puis après : filtre
   des phrases inventées, réponses entières corrigées (`aliases`), termes du
-  vocabulaire corrigés (`correct_vocabulary`).
+  vocabulaire corrigés (`correct_vocabulary`), phrase répétée gardée une fois.
 """
 
 from __future__ import annotations
@@ -16,7 +16,13 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from couchdive.voice.audio import TARGET_SR, is_cuda_load_error, normalize_peak
-from couchdive.voice.text import apply_aliases, build_prompt, correct_vocabulary, is_hallucination
+from couchdive.voice.text import (
+    apply_aliases,
+    build_prompt,
+    collapse_repeats,
+    correct_vocabulary,
+    is_hallucination,
+)
 
 
 @dataclass
@@ -150,8 +156,9 @@ class Transcriber:
             return Transcript("", raw, seconds, gain_db, "vide")
         if is_hallucination(raw, o.prompt):
             return Transcript("", raw, seconds, gain_db, "phrase inventée sur du bruit")
-        text = apply_aliases(raw, o.aliases)
-        if o.corrections and text == raw:
+        once = collapse_repeats(raw)
+        text = apply_aliases(once, o.aliases)
+        if o.corrections and text == once:
             text = correct_vocabulary(text, o.vocabulary)
         return Transcript(text, raw, seconds, gain_db)
 

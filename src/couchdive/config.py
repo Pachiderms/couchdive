@@ -57,7 +57,7 @@ DEFAULT_ALIASES = {"allait": "Allez", "allé": "Allez", "allée": "Allez"}
 
 class VoiceCfg(BaseModel):
     enabled: bool = True
-    whisper_model: str = "small"
+    whisper_model: str = "large-v3-turbo"   # mesure stt-test du 17/12 : 91 % vs 87 % (small)
     whisper_device: str = "cuda"
     whisper_compute_type: str = "int8_float16"   # CPU : int8 d'office
     whisper_warmup: bool = True    # essai au démarrage : GPU utilisable ou repli CPU tout de suite

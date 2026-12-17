@@ -74,6 +74,20 @@ def is_hallucination(text: str, prompt: str = "") -> bool:
     return False
 
 
+def collapse_repeats(text: str) -> str:
+    """Garde une seule fois une phrase répétée telle quelle (« Qu'est-ce que tu fais ? »
+    deux fois de suite) : phrase redite par l'utilisateur ou boucle de Whisper.
+    L'agent reçoit ainsi une seule demande."""
+    parts = [p.strip() for p in re.split(r"(?<=[.!?…])\s+", text.strip()) if p.strip()]
+    if len(parts) < 2:
+        return text
+    out = [parts[0]]
+    for p in parts[1:]:
+        if norm(p) != norm(out[-1]):
+            out.append(p)
+    return " ".join(out) if len(out) < len(parts) else text
+
+
 def apply_aliases(text: str, aliases: dict[str, str]) -> str:
     """Remplace une réponse **entière** mal comprise (« Allait. » → « Allez »)."""
     key = norm(text)

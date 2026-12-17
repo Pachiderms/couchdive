@@ -151,6 +151,7 @@ def test_post_traitement(monkeypatch):
     assert r.text == "" and "inventée" in r.dropped                  # écho du prompt
     assert t.postprocess("Sous-titres réalisés par la communauté d'Amara.org").text == ""
     assert t.postprocess(" . ").dropped == "vide"
+    assert t.postprocess("Allez. Allez.").text == "Allez."
 
 
 def test_ecoute_construit_le_transcripteur(monkeypatch):

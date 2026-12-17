@@ -38,10 +38,11 @@ Correctif, gratuit et sans compte NVIDIA :
 
 | Réglage (`voice.*`) | Effet |
 |---|---|
-| `whisper_model` | `small` rapide mais approximatif ; `large-v3-turbo` bien plus juste en français, presque aussi rapide sur GPU ; `medium` plus lent que turbo |
+| `whisper_model` | `large-v3-turbo` par défaut (mesure ci-dessous) ; `small` si la VRAM manque |
 | `beam_size: 5` | recherche en faisceau : moins de mots déformés (1 = plus rapide) |
 | `vocabulary` + `use_prompt` | `initial_prompt` de Whisper : liste de noms (Explorateur de fichiers, Téléchargements, Bloc-notes…) qui guide l'orthographe |
 | `corrections` | groupe de 1 à 4 mots très proche (≥ 80 %) d'un terme du vocabulaire → remplacé : « exploiteur de chier » → « Explorateur de fichiers », « téléfergements » → « Téléchargements ». Prudent : jamais sur un mot outil, ni sur un verbe proche (« télécharger ») |
+| phrase répétée | « Qu'est-ce que tu fais ? Qu'est-ce que tu fais ? » → gardée une fois (`collapse_repeats`) |
 | `aliases` | réponse **entière** mal comprise : « Allait. » → « Allez » |
 | `normalize`, `max_gain_db` | chaque phrase est amplifiée (pic à -3 dBFS, +30 dB au plus) : le micro est faible (pics -30 à -36 dBFS) |
 | `language: fr`, `condition_on_previous_text: false` | langue forcée, chaque commande indépendante |
@@ -97,6 +98,26 @@ d'enregistrement est jetée. L'agent ne transcrit donc pas sa propre voix.
 Le premier passage télécharge chaque modèle depuis Hugging Face (small ~0,5 Go,
 medium ~1,5 Go, large-v3-turbo ~1,6 Go). Lance-le avec llama-server démarré pour
 voir si la VRAM tient (budget : `docs/VRAM_BUDGET.md`).
+
+### Résultat du 17/12/2026 (Windows, RTX 4070 Super)
+
+| Modèle | Réglage | Mots corrects | Phrases exactes | Latence méd. / max | VRAM |
+|---|---|---|---|---|---|
+| small | ancien | 80 % | 9/14 | 0,09 / 0,16 s | 0,47 Go* |
+| small | nouveau | 87 % | 10/14 | 0,11 / 0,17 s | 0,33 Go |
+| medium | ancien | 86 % | 9/14 | 0,17 / 0,30 s | 0,97 Go |
+| medium | nouveau | 91 % | 12/14 | 0,19 / 0,32 s | 0,97 Go |
+| large-v3-turbo | ancien | 85 % | 9/14 | 0,12 / 0,14 s | 0,87 Go |
+| large-v3-turbo | nouveau | **91 %** | **12/14** | **0,12 / 0,15 s** | 0,87 Go |
+
+\* contexte CUDA compris (1er modèle chargé). cuBLAS a été trouvé à chaque
+chargement : plus de repli CPU. Choix : **large-v3-turbo** (aussi juste que
+medium, aussi rapide que small). Restent faux : « Double-clique » écrit
+« Double-clic » (même sens), et la phrase 13, enregistrée 5,5 s et transcrite en
+double par les 6 combinaisons, ancien réglage compris : elle a très
+probablement été dite deux fois (une boucle de Whisper varierait d'un modèle à
+l'autre). Elle est désormais gardée une fois. Le 1er chargement d'un modèle
+(~75 s) est son téléchargement.
 
 ## Mesures dans le journal
 
