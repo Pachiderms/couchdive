@@ -154,3 +154,11 @@ def test_dossiers_bin_des_roues_nvidia(tmp_path: Path):
 
 def test_preparation_dll_sans_effet_hors_windows():
     assert cuda_dll.prepare_cuda_dlls() == []
+
+
+def test_phrase_repetee_gardee_une_fois():
+    from couchdive.voice.text import collapse_repeats
+    assert collapse_repeats("Qu'est-ce que tu fais ? Qu'est-ce que tu fais ?") == "Qu'est-ce que tu fais ?"
+    assert collapse_repeats("Qu'est ce que tu fais ? Qu'est-ce que tu fais ?") == "Qu'est ce que tu fais ?"
+    assert collapse_repeats("Ouvre Chrome. Puis va sur YouTube.") == "Ouvre Chrome. Puis va sur YouTube."
+    assert collapse_repeats("Allez.") == "Allez."

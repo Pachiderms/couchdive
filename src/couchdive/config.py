@@ -57,7 +57,7 @@ DEFAULT_ALIASES = {"allait": "Allez", "allé": "Allez", "allée": "Allez"}
 
 class VoiceCfg(BaseModel):
     enabled: bool = True
-    whisper_model: str = "small"
+    whisper_model: str = "large-v3-turbo"   # mesure stt-test du 17/12 : 91 % vs 87 % (small)
     whisper_device: str = "cuda"
     whisper_compute_type: str = "int8_float16"   # CPU : int8 d'office
     whisper_warmup: bool = True    # essai au démarrage : GPU utilisable ou repli CPU tout de suite
@@ -76,7 +76,7 @@ class VoiceCfg(BaseModel):
     min_speech_ms: int = 300
     # Détection de parole : webrtcvad ET trame assez forte (bruit de fond adaptatif)
     snr_db: float = 12.0           # écart minimal au bruit de fond
-    min_speech_dbfs: float = -52.0  # plancher absolu de la voix (voir tasks.ps1 mic)
+    min_speech_dbfs: float = -65.0  # plancher absolu de la voix (tasks.ps1 mic, 17/12)
     tts_tail_ms: int = 400         # micro encore ignoré après la fin de la synthèse vocale
     input_device: int | str | None = None
     input_samplerate: int | None = None
