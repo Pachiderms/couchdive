@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import Enum
 
-from couchdive.agent.actions import Click, Hotkey, Step, TypeText
+from couchdive.agent.actions import Click, Hotkey, Step, TypeText, WindowAction
 from couchdive.perception.uia import UIElement, foreground_process_name
 
 # Le double Échap (KillSwitch) est dans control/stop.py ; ré-exporté ici.
@@ -24,8 +24,9 @@ class SafetyGate:
         self.blacklist = [a.lower() for a in blacklist]
 
     def check(self, step: Step, elements: list[UIElement],
-              hit: UIElement | None = None) -> tuple[Decision, str]:
-        """`hit` : élément UIA sous la cible réelle du clic (même par coordonnées)."""
+              hit: UIElement | None = None, window=None) -> tuple[Decision, str]:
+        """`hit` : élément UIA sous la cible réelle du clic (même par coordonnées).
+        `window` : fenêtre choisie pour une action `window` (`WindowChoice`)."""
         app = foreground_process_name()
         if app and app in self.blacklist:
             return Decision.BLOCK, f"application interdite ({app})"
@@ -33,7 +34,20 @@ class SafetyGate:
             return Decision.BLOCK, f"application hors liste blanche ({app})"
 
         a = step.action
-        if isinstance(a, (Click, TypeText, Hotkey)) and step.risky:
+        if isinstance(a, WindowAction) and window is not None and window.win is not None:
+            from couchdive.control.windows import OPS_FR, describe_target
+
+            proc = (window.win.process or "").lower()
+            if proc and proc in self.blacklist:
+                return Decision.BLOCK, f"application interdite ({proc})"
+            if self.whitelist and proc and proc not in self.whitelist:
+                return Decision.BLOCK, f"application hors liste blanche ({proc})"
+            if window.ambiguous:
+                # Titre ambigu : l'utilisateur confirme la fenêtre choisie.
+                return (Decision.CONFIRM,
+                        f"{OPS_FR[a.op]} la fenêtre {describe_target(window, a.title)}")
+
+        if isinstance(a, (Click, TypeText, Hotkey, WindowAction)) and step.risky:
             return Decision.CONFIRM, step.thought or "action signalée sensible"
 
         if isinstance(a, Click) and a.element_id is not None and 0 <= a.element_id < len(elements):

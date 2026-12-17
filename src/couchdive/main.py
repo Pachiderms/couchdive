@@ -78,6 +78,7 @@ def main() -> None:
     from couchdive.control.executor import Executor
     from couchdive.control.safety import SafetyGate
     from couchdive.control.stop import KillSwitch, Shutdown
+    from couchdive.control.windows import WindowManager
     from couchdive.model.client import ModelClient
     from couchdive.perception.screen import ScreenCapture
     from couchdive.perception.uia import UIAReader
@@ -154,12 +155,14 @@ def main() -> None:
                               cfg.perception.multi_max_width, cfg.perception.max_screens,
                               cfg.perception.align),
         uia=UIAReader(cfg.perception.uia_max_elements) if cfg.perception.use_uia else None,
+        windows=(WindowManager(cfg.perception.max_windows)
+                 if cfg.perception.list_windows else None),
         executor=executor,
         safety=SafetyGate(cfg.safety.confirm_keywords, cfg.safety.app_whitelist,
                           cfg.safety.app_blacklist),
         overlay=bridge,
         speaker=speaker,
-        metrics=Metrics(cfg.metrics.csv_path),
+        metrics=Metrics(cfg.metrics.csv_path, cfg.metrics.tasks_csv_path),
         user_inputs=user_inputs,
         stop_event=stop_event,
         speech_started=listener.speech_started if listener else None,

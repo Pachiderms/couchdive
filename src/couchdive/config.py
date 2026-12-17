@@ -31,6 +31,8 @@ class PerceptionCfg(BaseModel):
     jpeg_quality: int = 85
     use_uia: bool = True
     uia_max_elements: int = 80
+    list_windows: bool = True      # liste des fenêtres ouvertes dans le prompt (action window)
+    max_windows: int = 15
 
     @field_validator("monitors")
     @classmethod
@@ -60,7 +62,14 @@ class VoiceCfg(BaseModel):
 class AgentCfg(BaseModel):
     max_steps: int = 25
     history_steps: int = 6
-    settle_timeout_s: float = 1.5
+    # Attente de stabilité après chaque action (perception/settle.py)
+    settle_timeout_s: float = 2.5  # plafond (écran qui bouge sans arrêt)
+    settle_min_s: float = 0.3      # délai minimal avant de regarder l'écran
+    settle_change_wait_s: float = 0.6  # écran encore identique : attente d'une réaction
+    settle_poll_s: float = 0.1     # intervalle entre deux comparaisons
+    settle_stable_polls: int = 2   # comparaisons calmes d'affilée = écran stable
+    auto_double_click: bool = True  # clic simple pour « ouvrir » un fichier -> double-clic
+    toggle_guard: bool = True      # même clic juste après un changement : redemander une fois
     mouse_move_duration_s: float = 0.12
     zoom: bool = False             # second passage sur un recadrage (n'a pas aidé au calibrage)
     zoom_crop_px: int = 768        # largeur du recadrage, en pixels physiques de l'écran
@@ -88,6 +97,7 @@ class DebugCfg(BaseModel):
 
 class MetricsCfg(BaseModel):
     csv_path: str = "logs/steps.csv"
+    tasks_csv_path: str = "logs/tasks.csv"   # une ligne par tâche (taux de réussite)
 
 
 class Config(BaseModel):

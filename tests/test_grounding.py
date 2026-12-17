@@ -165,8 +165,13 @@ def test_boucle_resout_la_cible_et_confirme():
         def grab(self):
             return Snapshot([_frame()])
 
-        def wait_until_settled(self, before, timeout_s, stop_event=None):
-            return before
+        def reference(self, before):
+            return 0
+
+        def settle(self, before, ref, params, stop_event=None):
+            from couchdive.perception.settle import SettleResult
+
+            return SettleResult()
 
     class Ex:
         def __init__(self):
@@ -361,8 +366,13 @@ def test_boucle_redemande_un_clic_duplique():
         def grab(self):
             return Snapshot([_frame()])
 
-        def wait_until_settled(self, before, timeout_s, stop_event=None):
-            return before
+        def reference(self, before):
+            return 0
+
+        def settle(self, before, ref, params, stop_event=None):
+            from couchdive.perception.settle import SettleResult
+
+            return SettleResult()
 
     class Ex:
         def __init__(self):

@@ -5,7 +5,9 @@ from __future__ import annotations
 import threading
 import time
 
-from couchdive.agent.actions import Action, Click, Hotkey, Point, Scroll, TypeText, Wait
+from couchdive.agent.actions import (
+    Action, Click, DoubleClick, Hotkey, Point, Scroll, TypeText, Wait,
+)
 from couchdive.perception.screen import Snapshot
 from couchdive.perception.uia import UIElement
 
@@ -109,7 +111,8 @@ class Executor:
             if self._stopped():
                 return
             btn = self.Button.right if action.button == "right" else self.Button.left
-            self.mouse.click(btn, 2 if action.double else 1)
+            double = action.double or isinstance(action, DoubleClick)
+            self.mouse.click(btn, 2 if double else 1)
 
         elif isinstance(action, TypeText):
             self._begin_inject()

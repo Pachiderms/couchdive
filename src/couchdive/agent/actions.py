@@ -27,6 +27,29 @@ class Click(BaseModel):
     target: str = ""                      # description courte de la cible (passage zoom)
 
 
+class DoubleClick(Click):
+    """Double-clic : ouvre un fichier, un dossier ou une icône du bureau.
+
+    Sous-classe de `Click` : même résolution de cible (zoom, aimantation UIA) et
+    mêmes garde-fous (`isinstance(a, Click)` reste vrai).
+    """
+    type: Literal["double_click"]
+
+
+class WindowAction(BaseModel):
+    """Fermer, réduire, agrandir, restaurer ou mettre au premier plan une fenêtre.
+
+    Passe par l'API Windows (`control/windows.py`), sans viser les boutons de la
+    barre de titre au pixel. La fenêtre est désignée par son numéro dans la liste
+    des fenêtres ouvertes (`window`), sinon par une partie de son titre (`title`),
+    sinon c'est la fenêtre active.
+    """
+    type: Literal["window"]
+    op: Literal["close", "minimize", "maximize", "restore", "focus"]
+    window: Optional[int] = None
+    title: str = ""
+
+
 class TypeText(BaseModel):
     type: Literal["type"]
     text: str
@@ -71,7 +94,7 @@ class Done(BaseModel):
 
 
 Action = Annotated[
-    Union[Click, TypeText, Hotkey, Scroll, Point, Wait, Say, Done],
+    Union[Click, DoubleClick, WindowAction, TypeText, Hotkey, Scroll, Point, Wait, Say, Done],
     Field(discriminator="type"),
 ]
 

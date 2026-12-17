@@ -5,6 +5,8 @@ Points clés :
   est gardé en texte (économise la VRAM).
 - Une nouvelle phrase de l'utilisateur pendant une tâche la corrige ou l'arrête.
 - Toute action sensible passe par une confirmation explicite.
+- Après chaque action : attente que l'écran réagisse puis se stabilise
+  (`perception/settle.py`), et le résultat observé va dans l'historique.
 """
 
 from __future__ import annotations
@@ -16,8 +18,10 @@ import uuid
 
 from dataclasses import dataclass
 
-from couchdive.agent.actions import Click, Done, ParseError, Point, Say, Step, parse_step
-from couchdive.agent.intent import acts_on_machine, classify, response_format
+from couchdive.agent.actions import (
+    Click, DoubleClick, Done, Hotkey, ParseError, Point, Say, Step, WindowAction, parse_step,
+)
+from couchdive.agent.intent import acts_on_machine, classify, response_format, wants_to_open
 from couchdive.agent.grounding import (
     element_under,
     refine_with_zoom,
@@ -28,12 +32,25 @@ from couchdive.agent.prompts import build_messages
 from couchdive.config import Config
 from couchdive.control.coords import model_to_screen
 from couchdive.control.safety import Decision
+from couchdive.perception.settle import SettleParams, SettleResult, describe
 
 STOP_WORDS = ("stop", "arrête", "arrete", "annule", "stoppe")
 YES_WORDS = ("oui", "vas-y", "vas y", "ok", "confirme", "d'accord", "yes")
 MAX_PARSE_RETRIES = 2     # réponses illisibles tolérées d'affilée avant d'abandonner
 MAX_REPEATS = 3           # même action renvoyée N fois d'affilée : l'agent tourne en rond
 MAX_DUP_RETRIES = 1       # clic aux mêmes coordonnées pour une autre cible : réessais
+MAX_TOGGLE_RETRIES = 1    # même clic juste après un changement visible : redemandes
+# Raccourcis qui basculent un état (lecture/pause, son) : les refaire annule l'effet.
+TOGGLE_KEYS = {"space", "k", "m", "media_play_pause", "media_volume_mute"}
+
+
+def is_toggle_candidate(a) -> bool:
+    """Action qui, répétée juste après avoir marché, annulerait son propre effet."""
+    if isinstance(a, Click):
+        return True
+    if isinstance(a, Hotkey):
+        return len(a.keys) == 1 and a.keys[0].lower() in TOGGLE_KEYS
+    return False
 
 
 @dataclass
@@ -47,7 +64,8 @@ class Target:
 class Agent:
     def __init__(self, cfg: Config, model, capture, uia, executor, safety,
                  overlay, speaker, metrics, user_inputs: queue.Queue,
-                 stop_event: threading.Event, speech_started: threading.Event | None):
+                 stop_event: threading.Event, speech_started: threading.Event | None,
+                 windows=None):
         self.cfg = cfg
         self.model, self.capture, self.uia = model, capture, uia
         self.executor, self.safety = executor, safety
@@ -55,6 +73,8 @@ class Agent:
         self.user_inputs = user_inputs
         self.stop_event = stop_event
         self.speech_started = speech_started
+        self.windows = windows            # control.windows.WindowManager (ou None)
+        self._task: dict = {}
         # Dernier échange, pour comprendre un « oui » après « Veux-tu que je le fasse ? »
         self._goal = ""
         self._last_goal = ""
@@ -112,12 +132,16 @@ class Agent:
         from couchdive.utils.metrics import Timer
 
         task_id = uuid.uuid4().hex[:8]
+        self._task = {"task_id": task_id, "goal": goal[:200], "t0": time.perf_counter(),
+                      "steps": 0, "actions": 0, "failed_actions": 0}
         history: list[str] = []
         parse_failures = 0
         last_action, repeats = "", 0
         last_click: tuple[int, int, str] | None = None   # x, y, cible du dernier clic
         dup_retries = 0
         intent_retries = 0
+        toggle_retries = 0
+        last_exec: tuple[str, bool] | None = None   # (action, écran changé) de la dernière exécution
         previous = ""
         if self._last_reply:
             previous = f"l'utilisateur a dit « {self._last_goal} », tu as répondu « {self._last_reply} »"
@@ -140,13 +164,14 @@ class Agent:
         for i in range(self.cfg.agent.max_steps):
             # 1. Interruptions : arrêt d'urgence, ou nouvelle consigne vocale
             if self.stop_event.is_set():
-                return self._finish("Arrêté.")
+                return self._finish("Arrêté.", "stop")
+            self._task["steps"] = i + 1
             if self.speech_started is not None and self.speech_started.is_set():
                 self.overlay.set_status.emit("Je t'écoute…")
             new = self._poll_user()
             if new:
                 if any(w in new.lower() for w in STOP_WORDS):
-                    return self._finish("D'accord, j'arrête.")
+                    return self._finish("D'accord, j'arrête.", "stop")
                 goal = f"{goal}\nConsigne ajoutée par l'utilisateur : {new}"
                 history.append(f"(l'utilisateur a précisé : {new})")
 
@@ -156,17 +181,20 @@ class Agent:
             capture_s = t.lap()
             elements = self.uia.snapshot() if self.uia else []
             uia_s = t.lap()
+            wins = self._list_windows()
+            win_s = t.lap()
 
             # 3. Décider
             messages = build_messages(goal, history, snap, elements,
                                       self.cfg.model.coord_mode, self.cfg.agent.history_steps,
                                       self.cfg.perception.jpeg_quality,
                                       reply_only=reply_only, previous=previous,
-                                      act_only=act_first and i == 0)
+                                      act_only=act_first and i == 0,
+                                      windows=wins)
             fmt = (response_format(reply_only, act_first and i == 0) if structured else None)
             out = self._complete(messages, fmt)
             if out is None:
-                return self._finish("Arrêté.")
+                return self._finish("Arrêté.", "stop")
             raw, model_s = out
             t.lap()
             try:
@@ -176,7 +204,7 @@ class Agent:
                 self.metrics.log(task_id=task_id, step=i, capture_s=capture_s, uia_s=uia_s,
                                  model_s=round(model_s, 3), action="parse_error", ok=False)
                 if parse_failures > MAX_PARSE_RETRIES:
-                    return self._finish(self._unparsed_reply(raw))
+                    return self._finish(self._unparsed_reply(raw), "parse")
                 history.append(f"{i}: réponse invalide ({e}). Réponds UNIQUEMENT avec le JSON "
                                "demandé ; pour parler à l'utilisateur, utilise l'action say.")
                 continue
@@ -189,9 +217,9 @@ class Agent:
             #    (réponse, question ou information pour l'utilisateur, qui répondra
             #    par une nouvelle consigne).
             if isinstance(a, Done):
-                return self._finish(a.summary or "C'est fait.")
+                return self._finish(a.summary or "C'est fait.", "done")
             if isinstance(a, Say):
-                return self._finish(a.text)
+                return self._finish(a.text, "say")
 
             # Le modèle a dit « repondre » (ou le pré-filtre l'a décidé) mais propose
             # une action sur la machine : on ne l'exécute pas.
@@ -201,7 +229,7 @@ class Agent:
                                  model_s=round(model_s, 3), action="intent_mismatch", ok=False)
                 if intent_retries > 1:
                     return self._finish("Je ne suis pas sûr de devoir agir. "
-                                        "Veux-tu que je le fasse ?")
+                                        "Veux-tu que je le fasse ?", "intent")
                 history.append(f"{i}: tu as choisi de répondre : utilise l'action say, "
                                "sans toucher à l'ordinateur.")
                 continue
@@ -212,7 +240,23 @@ class Agent:
             last_action = key
             if repeats >= MAX_REPEATS:
                 return self._finish("Je tourne en rond : j'arrête cette tâche. "
-                                    "Peux-tu reformuler ou préciser ?")
+                                    "Peux-tu reformuler ou préciser ?", "loop")
+
+            # Même action que celle qui vient de changer l'écran (lecture/pause, case à
+            # cocher…) : la refaire l'annulerait. On redemande une fois au modèle.
+            if (self.cfg.agent.toggle_guard and last_exec is not None
+                    and last_exec == (key, True) and is_toggle_candidate(a)
+                    and toggle_retries < MAX_TOGGLE_RETRIES):
+                toggle_retries += 1
+                repeats -= 1                 # la redemande ne compte pas comme répétition
+                history.append(
+                    f"{i}: non exécuté : tu viens de faire exactement cette action et l'écran "
+                    "a changé. Si c'est une bascule (lecture/pause, case à cocher…), la refaire "
+                    "l'annulerait. Regarde la capture : si l'objectif est atteint, réponds done ; "
+                    "sinon renvoie-la si elle est vraiment nécessaire.")
+                self.metrics.log(task_id=task_id, step=i, capture_s=capture_s, uia_s=uia_s,
+                                 model_s=round(model_s, 3), action="toggle_guard", ok=False)
+                continue
 
             # Mêmes coordonnées que le clic précédent pour une autre cible : réponse
             # dupliquée du modèle (constaté au calibrage). On redemande une fois.
@@ -234,7 +278,20 @@ class Agent:
             dup_retries = 0
 
             if self.stop_event.is_set():
-                return self._finish("Arrêté.")
+                return self._finish("Arrêté.", "stop")
+
+            # Action fenêtre : la fenêtre est choisie avant les garde-fous (titre ambigu
+            # -> confirmation), puis l'API Windows agit, sans viser au pixel.
+            choice = None
+            if isinstance(a, WindowAction):
+                choice = self._choose_window(a, wins)
+                if choice.win is None:
+                    listed = "voir la liste des fenêtres" if wins else "liste des fenêtres indisponible"
+                    history.append(f"{i}: action window impossible : {choice.error} ({listed}).")
+                    self.metrics.log(task_id=task_id, step=i, capture_s=capture_s,
+                                     uia_s=uia_s, model_s=round(model_s, 3),
+                                     action="window", ok=False, observed="introuvable")
+                    continue
 
             # 5. Cible précise (zoom, aimantation UIA) puis garde-fous : le garde-fou
             #    voit l'élément réellement visé, même pour un clic par coordonnées.
@@ -244,16 +301,30 @@ class Agent:
                 history.append(f"{i}: cible invalide ({e}).")
                 continue
             if tgt is None:
-                return self._finish("Arrêté.")
-            decision, reason = self.safety.check(step, elements, hit=tgt.hit)
+                return self._finish("Arrêté.", "stop")
+
+            # Fichier de l'Explorateur ou du bureau que le modèle veut « ouvrir » par un
+            # clic simple (qui ne ferait que le sélectionner) : double-clic.
+            promoted = False
+            if (self.cfg.agent.auto_double_click and type(a) is Click and a.button == "left"
+                    and not a.double and tgt.hit is not None and getattr(tgt.hit, "hint", "")
+                    and wants_to_open(step.thought, a.target, goal)):
+                a = DoubleClick(**a.model_dump(exclude={"type"}), type="double_click")
+                step = step.model_copy(update={"action": a})
+                promoted = True
+
+            extra = {"window": choice} if choice is not None else {}
+            decision, reason = self.safety.check(step, elements, hit=tgt.hit, **extra)
             if decision == Decision.BLOCK:
                 history.append(f"{i}: action bloquée ({reason}).")
                 self.speaker.say(f"Action bloquée : {reason}.")
-                return self._finish("Tâche interrompue par sécurité.")
+                return self._finish("Tâche interrompue par sécurité.", "blocked")
             if decision == Decision.CONFIRM and not self.ask_confirmation(reason):
                 if self.stop_event.is_set():
-                    return self._finish("Arrêté.")
-                history.append(f"{i}: l'utilisateur a refusé : {reason}.")
+                    return self._finish("Arrêté.", "stop")
+                hint = (" Désigne la fenêtre par son numéro (\"window\": N)."
+                        if choice is not None and choice.ambiguous else "")
+                history.append(f"{i}: l'utilisateur a refusé : {reason}.{hint}")
                 self.speaker.say("D'accord, je ne le fais pas.")
                 continue
 
@@ -263,31 +334,108 @@ class Agent:
                 label = a.label if isinstance(a, Point) else a.type
                 self.overlay.show_target.emit(pos[0], pos[1], label)
             if self.stop_event.is_set():
-                return self._finish("Arrêté.")
+                return self._finish("Arrêté.", "stop")
             ok = True
             t.lap()   # ne pas compter le temps de confirmation dans exec_s
+            ref = self._reference(snap)          # écran juste avant d'agir
             try:
-                self.executor.execute(a, snap, elements, pos=pos)
+                if choice is not None:
+                    self.windows.apply(a.op, choice.win)
+                else:
+                    self.executor.execute(a, snap, elements, pos=pos)
             except Exception as e:
                 ok = False
                 history.append(f"{i}: échec de l'action ({e}).")
             exec_s = t.lap()
+            self._task["actions"] += 1
 
-            # 7. Attendre que l'écran se stabilise (la vérification se fait à l'étape suivante)
-            self.capture.wait_until_settled(snap, self.cfg.agent.settle_timeout_s,
-                                            stop_event=self.stop_event)
+            # 7. Attendre que l'écran réagisse puis se stabilise ; le résultat observé
+            #    va dans l'historique (la capture suivante sert de vérification).
+            res = self._settle(snap, ref)
             settle_s = t.lap()
+            if res.stopped or self.stop_event.is_set():
+                return self._finish("Arrêté.", "stop")
+            label = ""
+            if snap.multi and res.region_frame < len(snap.frames):
+                m = snap.frames[res.region_frame].monitor
+                label = m.label().lower() if m is not None else ""
+            observed = describe(res, label)
+            if choice is not None and ok:
+                done_ok, text = self._window_outcome(a.op, choice.win)
+                observed = f"{text} ; {observed}"
+                ok = ok and done_ok
+            if promoted:
+                observed = "clic simple changé en double-clic (ouvrir) ; " + observed
 
             if ok:
-                history.append(f"{i}: {step.thought[:80]} -> {a.model_dump_json(exclude_none=True)}")
+                history.append(f"{i}: {step.thought[:80]} -> "
+                               f"{a.model_dump_json(exclude_none=True)} => résultat observé : "
+                               f"{observed}")
+            else:
+                self._task["failed_actions"] += 1
+                if choice is not None:
+                    history.append(f"{i}: action window sans l'effet attendu : {observed}")
+            if last_exec is None or last_exec[0] != key:
+                toggle_retries = 0           # nouvelle action : la redemande est rechargée
+            last_exec = (key, res.changed) if ok else None
             self.metrics.log(task_id=task_id, step=i, capture_s=capture_s, uia_s=uia_s,
                              model_s=round(model_s, 3), exec_s=exec_s, settle_s=settle_s,
-                             total_s=round(capture_s + uia_s + model_s + tgt.zoom_s + exec_s + settle_s, 3),
+                             total_s=round(capture_s + uia_s + win_s + model_s + tgt.zoom_s
+                                           + exec_s + settle_s, 3),
                              action=a.type, decision=decision.value, ok=ok,
                              screens=len(snap.frames), zoom_s=tgt.zoom_s,
-                             target_source=tgt.source)
+                             target_source=tgt.source, win_s=win_s, observed=res.code,
+                             changed_frac=res.changed_frac, settled=res.settled)
 
-        return self._finish("J'ai atteint le nombre maximum d'étapes sans finir.")
+        return self._finish("J'ai atteint le nombre maximum d'étapes sans finir.", "max_steps")
+
+    # --- fenêtres et stabilité -------------------------------------------------------
+    def _list_windows(self) -> list:
+        if self.windows is None:
+            return []
+        try:
+            return self.windows.list()
+        except Exception:
+            return []
+
+    def _choose_window(self, a: WindowAction, wins: list):
+        from couchdive.control.windows import WindowChoice, resolve_window
+
+        if self.windows is None:
+            return WindowChoice(None, error="gestion des fenêtres désactivée")
+        return resolve_window(a.window, a.title, wins)
+
+    def _window_outcome(self, op: str, win) -> tuple[bool, str]:
+        from couchdive.control.windows import check_outcome
+
+        try:
+            return check_outcome(op, *self.windows.state(win.hwnd))
+        except Exception as e:
+            return True, f"état de la fenêtre illisible ({e})"
+
+    def _settle_params(self) -> SettleParams:
+        ag = self.cfg.agent
+        return SettleParams(min_s=ag.settle_min_s, max_s=ag.settle_timeout_s,
+                            change_wait_s=ag.settle_change_wait_s, poll_s=ag.settle_poll_s,
+                            stable_polls=ag.settle_stable_polls)
+
+    def _reference(self, snap):
+        try:
+            return self.capture.reference(snap)
+        except Exception as e:
+            print(f"[stabilité] miniature de référence impossible : {e}", flush=True)
+            return None
+
+    def _settle(self, snap, ref) -> SettleResult:
+        p = self._settle_params()
+        if ref is not None:
+            try:
+                return self.capture.settle(snap, ref, p, stop_event=self.stop_event)
+            except Exception as e:
+                print(f"[stabilité] attente impossible : {e}", flush=True)
+        # Sans miniatures : attente fixe, résultat inconnu.
+        stopped = self.stop_event.wait(max(p.min_s, p.change_wait_s))
+        return SettleResult(seconds=max(p.min_s, p.change_wait_s), stopped=stopped)
 
     # --- précision des clics -----------------------------------------------------
     def _resolve_target(self, a, step: Step, snap, elements) -> "Target | None":
@@ -365,8 +513,20 @@ class Agent:
             return text[:400]
         return "Je n'ai pas compris la réponse du modèle. Peux-tu reformuler ?"
 
-    def _finish(self, message: str) -> str:
+    def _finish(self, message: str, outcome: str = "") -> str:
         self._last_goal, self._last_reply = self._goal, message
+        task = self._task
+        log_task = getattr(self.metrics, "log_task", None)
+        if task and log_task is not None:
+            try:
+                log_task(task_id=task["task_id"], goal=task["goal"], outcome=outcome,
+                         steps=task["steps"], actions=task["actions"],
+                         failed_actions=task["failed_actions"],
+                         total_s=round(time.perf_counter() - task["t0"], 3),
+                         message=message[:200])
+            except Exception as e:      # le journal ne doit jamais casser l'agent
+                print(f"[mesures] tâche non journalisée : {e}", flush=True)
+        self._task = {}
         self.speaker.say(message)
         self.overlay.clear.emit()
         self.overlay.set_status.emit(f"Prêt — {message}")

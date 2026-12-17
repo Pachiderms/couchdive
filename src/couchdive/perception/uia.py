@@ -27,6 +27,7 @@ class UIElement:
     top: int | None = None
     right: int | None = None
     bottom: int | None = None
+    hint: str = ""           # indice pour le modèle (ex. « double-clic pour ouvrir »)
 
     @property
     def has_rect(self) -> bool:
@@ -40,8 +41,23 @@ class UIElement:
         return (self.right - self.left) * (self.bottom - self.top) if self.has_rect else 0
 
 
+OPEN_HINT = "double-clic pour ouvrir"
+
+# Programmes où un élément de liste (fichier, dossier, icône du bureau) s'ouvre par
+# un double-clic ; un simple clic ne fait que le sélectionner.
+DOUBLE_CLICK_APPS = {"explorer.exe"}
+
+
+def open_hint(process: str, control_type: str) -> str:
+    """Indice ajouté à un élément : fichiers et icônes de l'Explorateur et du bureau."""
+    if (process or "").lower() in DOUBLE_CLICK_APPS and control_type == "ListItem":
+        return OPEN_HINT
+    return ""
+
+
 def format_elements(elements: list[UIElement]) -> str:
-    return "\n".join(f"[{e.id}] {e.control_type} '{e.name[:60]}'" for e in elements)
+    return "\n".join(f"[{e.id}] {e.control_type} '{e.name[:60]}'"
+                     + (f" ({e.hint})" if e.hint else "") for e in elements)
 
 
 def foreground_process_name() -> str:
@@ -77,6 +93,7 @@ class UIAReader:
         try:
             hwnd = ctypes.windll.user32.GetForegroundWindow()
             win = self.desktop.window(handle=hwnd)
+            process = foreground_process_name()
             out: list[UIElement] = []
             for el in win.descendants():
                 if time.perf_counter() - t0 > self.time_budget_s or len(out) >= self.max_elements:
@@ -95,6 +112,7 @@ class UIAReader:
                     cx=(r.left + r.right) // 2,
                     cy=(r.top + r.bottom) // 2,
                     left=r.left, top=r.top, right=r.right, bottom=r.bottom,
+                    hint=open_hint(process, ctype),
                 ))
             return out
         except Exception:

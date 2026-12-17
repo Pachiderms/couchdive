@@ -144,9 +144,14 @@ MACHINE_TYPES = tuple(k for k in ACTION_MODELS if k not in REPLY_TYPES)
 
 
 def _clean(schema):
-    """Retire titres et valeurs par défaut (inutiles pour la grammaire)."""
+    """Retire titres et valeurs par défaut (inutiles pour la grammaire).
+
+    Les noms de champs (clés de « properties ») sont gardés : l'action window a un
+    champ qui s'appelle justement « title »."""
     if isinstance(schema, dict):
-        return {k: _clean(v) for k, v in schema.items() if k not in ("title", "default")}
+        return {k: ({name: _clean(sub) for name, sub in v.items()}
+                    if k == "properties" and isinstance(v, dict) else _clean(v))
+                for k, v in schema.items() if k not in ("title", "default")}
     if isinstance(schema, list):
         return [_clean(v) for v in schema]
     return schema
@@ -193,3 +198,18 @@ def response_format(reply_only: bool = False, act_only: bool = False) -> dict:
 
 def acts_on_machine(action) -> bool:
     return getattr(action, "type", "") in MACHINE_TYPES
+
+
+# --- ouvrir un fichier ------------------------------------------------------------
+
+OPEN_STEMS = ("ouvr", "ouvert", "lanc", "demarr", "execut", "open", "launch")
+
+
+def wants_to_open(*texts: str) -> bool:
+    """Le modèle dit vouloir ouvrir ou lancer quelque chose (thought, target…).
+
+    Sert à changer un simple clic en double-clic sur un fichier de l'Explorateur :
+    le modèle oublie souvent qu'un simple clic ne fait que sélectionner.
+    """
+    t = _norm(" ".join(x for x in texts if x))
+    return any(re.search(rf"(^|\s|'){stem}", t) for stem in OPEN_STEMS)
