@@ -155,3 +155,20 @@ Pour trancher sur la précision : `debug.save_clicks: true` (images annotées
 dans `logs/debug`), quelques tâches, `tasks.ps1 stats` (ligne « Clics tombés
 sur un élément UIA »), puis `tasks.ps1 calibrate -Screen -Models "..."` pour
 comparer Qwen3-VL-8B à GUI-Owl-1.5-8B sur les mêmes cibles.
+
+## Troisième essai réel (17/12, après la PR 23)
+
+`logs/tasks.csv` n'avait pas changé de colonnes depuis la PR 18 : les 72 tâches
+mélangent tous les essais. `tasks.ps1 stats -Since "AAAA-MM-JJ HH:MM"` ne
+compte que ce qui suit une date, et affiche les dernières phrases des tâches
+« en boucle » et « finies par une simple réponse ». `steps.csv`, lui, avait été
+archivé : ses 51 lignes sont récentes (« ? » = lignes non exécutées).
+
+- **UIA lisait le terminal** (cause probable des 12 « vide ») : une commande
+  tapée laisse le terminal de l'agent au premier plan. La liste lue, et les
+  touches d'une action `type` ou `hotkey`, allaient au terminal. Maintenant
+  l'agent lit la plus haute des autres fenêtres, et la met au premier plan avant
+  une frappe. « plafond » (14) n'est pas un échec : 80 éléments ont été lus.
+- **Boucles** : le même clic sans effet, renvoyé tel quel, finissait en « je
+  tourne en rond ». Il est maintenant refusé une fois avec la consigne de viser
+  autrement (`noeffect_guard`).

@@ -143,7 +143,8 @@ class UIAReader:
         return Node(info.name or "", info.control_type or "", bool(info.visible),
                     bool(info.enabled), (r.left, r.top, r.right, r.bottom))
 
-    def snapshot(self) -> list[UIElement]:
+    def snapshot(self, hwnd: int | None = None) -> list[UIElement]:
+        """Éléments de la fenêtre `hwnd` (par défaut : celle du premier plan)."""
         try:
             if self._info_cls is None:
                 from pywinauto.uia_element_info import UIAElementInfo  # Windows uniquement
@@ -153,7 +154,7 @@ class UIAReader:
             self.last_status = f"erreur: pywinauto ({type(e).__name__})"
             return []
         try:
-            hwnd = ctypes.windll.user32.GetForegroundWindow()
+            hwnd = hwnd or ctypes.windll.user32.GetForegroundWindow()
             if not hwnd:
                 self.last_status = "pas de fenêtre active"
                 return []

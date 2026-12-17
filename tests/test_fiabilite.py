@@ -293,12 +293,17 @@ def test_bascule_renvoyee_une_seconde_fois_est_executee():
     assert len(ex.done) == 2
 
 
-def test_pas_de_garde_si_l_ecran_n_a_pas_change():
-    model = Model(("clic", PLAY), ("encore", PLAY), ("fini", {"type": "done"}))
-    a, ex, _ = agent(model, Capture(SettleResult(), SettleResult()))
+def test_clic_sans_effet_repete_est_redirige_une_fois():
+    """Même clic après un clic sans effet : il retomberait au même endroit. Le modèle
+    est prié de viser autrement ; s'il insiste, le clic part."""
+    model = Model(("clic", PLAY), ("encore", PLAY), ("encore", PLAY),
+                  ("fini", {"type": "done"}))
+    a, ex, met = agent(model, Capture(SettleResult(), SettleResult()))
     a.run_task("x")
     assert len(ex.done) == 2
     assert "aucun changement visible" in model.texts[1]
+    assert "Vise autrement" in model.texts[2]
+    assert [r["action"] for r in met.rows][:2] == ["click", "noeffect_guard"]
 
 
 def test_reduire_une_fenetre_par_son_numero():
@@ -631,3 +636,63 @@ def test_resume_uia_et_clics_sur_element():
     r = summarize([], steps)
     assert r["clicks_on_element"] == (2, 3)
     assert r["uia_status"] == {"complet": 1, "partiel": 1, "erreur": 1}
+
+
+
+# --- commande tapée dans le terminal de l'agent ---------------------------------------
+
+class OwnTerminal(Windows):
+    """Le premier plan est le terminal de l'agent : aucune fenêtre listée n'est active."""
+
+    def __init__(self, ws):
+        super().__init__([WinInfo(w.hwnd, w.title, w.process, id=w.id) for w in ws])
+
+    def foreground_is_own(self):
+        return True
+
+
+class UiaSpy(Uia):
+    def __init__(self, elements):
+        super().__init__(elements)
+        self.hwnds = []
+
+    def snapshot(self, hwnd=None):
+        self.hwnds.append(hwnd)
+        return self.elements
+
+
+def test_uia_lit_la_fenetre_cible_et_pas_le_terminal():
+    spy = UiaSpy([])
+    model = Model(("ok", {"type": "done"}))
+    a, _, _ = agent(model, uia=spy, windows=OwnTerminal(wins()))
+    a.run_task("x")
+    assert spy.hwnds == [101]                 # la plus haute fenêtre, pas le terminal
+
+
+def test_frappe_apres_mise_au_premier_plan_de_la_cible():
+    ws = OwnTerminal(wins())
+    model = Model(("taper", {"type": "type", "text": "bonjour"}), ("ok", {"type": "done"}))
+    a, ex, _ = agent(model, windows=ws)
+    a.run_task("tape bonjour")
+    assert ws.applied == [("focus", 101)] and ex.done[0].type == "type"
+    assert "mise au premier plan avant la frappe" in model.texts[1]
+
+
+def test_pas_de_mise_au_premier_plan_si_une_fenetre_est_deja_active():
+    ws = Windows(wins())
+    model = Model(("taper", {"type": "type", "text": "x"}), ("ok", {"type": "done"}))
+    a, _, _ = agent(model, windows=ws)
+    a.run_task("tape x")
+    assert ws.applied == []
+
+
+def test_stats_depuis_une_date_et_exemples():
+    from couchdive.utils.stats import examples, since
+
+    rows = [{"ts": "2026-12-17 15:00:00", "outcome": "loop", "goal": "vieux"},
+            {"ts": "2026-12-17 16:40:00", "outcome": "loop", "goal": "ouvre Paint"},
+            {"ts": "2026-12-17 16:41:00", "outcome": "say", "goal": "que vois-tu"}]
+    recent = since(rows, "2026-12-17 16:35")
+    assert [r["goal"] for r in recent] == ["ouvre Paint", "que vois-tu"]
+    assert examples(recent, "loop") == ["ouvre Paint"]
+    assert since(rows, "") == rows

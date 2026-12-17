@@ -40,6 +40,7 @@ MAX_PARSE_RETRIES = 2     # réponses illisibles tolérées d'affilée avant d'a
 MAX_REPEATS = 3           # même action renvoyée N fois d'affilée : l'agent tourne en rond
 MAX_DUP_RETRIES = 1       # clic aux mêmes coordonnées pour une autre cible : réessais
 MAX_TOGGLE_RETRIES = 1    # même clic juste après un changement visible : redemandes
+MAX_NOEFFECT_RETRIES = 1  # même clic juste après un clic sans effet : redemandes
 # Raccourcis qui basculent un état (lecture/pause, son) : les refaire annule l'effet.
 TOGGLE_KEYS = {"space", "k", "m", "media_play_pause", "media_volume_mute"}
 
@@ -142,6 +143,8 @@ class Agent:
         dup_retries = 0
         intent_retries = 0
         toggle_retries = 0
+        noeffect_retries = 0
+        last_unchanged = ""          # dernière action exécutée sans aucun effet visible
         last_exec: tuple[str, bool] | None = None   # (action, écran changé) de la dernière exécution
         previous = ""
         if self._last_reply:
@@ -180,12 +183,20 @@ class Agent:
             # 2. Percevoir
             snap = self.capture.grab()
             capture_s = t.lap()
-            elements = self.uia.snapshot() if self.uia else []
+            wins = self._list_windows()
+            win_s = t.lap()
+            # Fenêtre lue par UIA : la fenêtre active, sauf si c'est le terminal de
+            # l'agent (commande tapée) : alors la plus haute des autres fenêtres.
+            target = self._target_window(wins)
+            if not self.uia:
+                elements = []
+            elif target is not None:
+                elements = self.uia.snapshot(target.hwnd)
+            else:
+                elements = self.uia.snapshot()
             uia_info = {"uia_n": len(elements),
                         "uia_status": getattr(self.uia, "last_status", "") if self.uia else ""}
             uia_s = t.lap()
-            wins = self._list_windows()
-            win_s = t.lap()
 
             # 3. Décider
             messages = build_messages(goal, history, snap, elements,
@@ -247,6 +258,20 @@ class Agent:
 
             # Même action que celle qui vient de changer l'écran (lecture/pause, case à
             # cocher…) : la refaire l'annulerait. On redemande une fois au modèle.
+            # Même clic qu'à l'étape d'avant, qui n'avait rien changé : il retomberait
+            # au même endroit. On demande une autre cible plutôt que de tourner en rond.
+            if (isinstance(a, Click) and key == last_unchanged
+                    and noeffect_retries < MAX_NOEFFECT_RETRIES):
+                noeffect_retries += 1
+                repeats -= 1
+                history.append(
+                    f"{i}: non exécuté : ce même clic n'a rien changé à l'étape d'avant, il "
+                    "tomberait au même endroit. Vise autrement : element_id de la liste, "
+                    "autre point (centre de la cible), raccourci clavier ou action window.")
+                self.metrics.log(task_id=task_id, step=i, capture_s=capture_s, uia_s=uia_s,
+                                 model_s=round(model_s, 3), action="noeffect_guard", ok=False)
+                continue
+
             if (self.cfg.agent.toggle_guard and last_exec is not None
                     and last_exec == (key, True) and is_toggle_candidate(a)
                     and toggle_retries < MAX_TOGGLE_RETRIES):
@@ -347,6 +372,7 @@ class Agent:
             ok, error = True, ""
             t.lap()   # ne pas compter le temps de confirmation dans exec_s
             ref = self._reference(snap)          # écran juste avant d'agir
+            focused = self._focus_target_for_keys(a, target)
             try:
                 if choice is not None:
                     self.windows.apply(a.op, choice.win)
@@ -389,6 +415,8 @@ class Agent:
                     error = text
             if promoted:
                 observed = "clic simple changé en double-clic (ouvrir) ; " + observed
+            if focused:
+                observed = f"« {focused} » mise au premier plan avant la frappe ; " + observed
 
             if ok:
                 history.append(f"{i}: {step.thought[:80]} -> "
@@ -400,6 +428,8 @@ class Agent:
                     history.append(f"{i}: action window sans l'effet attendu : {observed}")
             if last_exec is None or last_exec[0] != key:
                 toggle_retries = 0           # nouvelle action : la redemande est rechargée
+                noeffect_retries = 0
+            last_unchanged = key if ok and not res.changed and not changes else ""
             # Bascule possible seulement après un vrai changement : un simple survol
             # (« petit ») ou une vidéo qui tourne (« bouge ») ne bloque pas un nouvel essai
             # du même clic, souvent nécessaire quand le premier est tombé à côté.
@@ -426,6 +456,40 @@ class Agent:
             return self.windows.list()
         except Exception:
             return []
+
+    def _own_foreground(self) -> bool:
+        check = getattr(self.windows, "foreground_is_own", None)
+        try:
+            return bool(check()) if check else False
+        except Exception:
+            return False
+
+    def _target_window(self, wins: list):
+        """Fenêtre sur laquelle l'agent travaille : l'active, ou la plus haute des
+        autres quand le premier plan est le terminal de l'agent (exclu de la liste)."""
+        if not wins:
+            return None
+        active = next((w for w in wins if w.active), None)
+        if active is not None:
+            return active
+        return wins[0] if self._own_foreground() else None
+
+    def _focus_target_for_keys(self, a, target) -> str:
+        """Frappe ou raccourci alors que le terminal de l'agent a le focus (commande
+        tapée) : les touches iraient dans le terminal. On met d'abord la fenêtre
+        cible au premier plan. Renvoie son titre, ou "" si rien n'a été fait."""
+        from couchdive.agent.actions import Hotkey, TypeText
+
+        if (not isinstance(a, (TypeText, Hotkey)) or target is None or target.active
+                or not self._own_foreground()):
+            return ""
+        try:
+            self.windows.apply("focus", target)
+            self.stop_event.wait(0.15)       # le temps que Windows change le focus
+            return target.title[:60]
+        except Exception as e:
+            print(f"[fenêtres] premier plan impossible avant la frappe : {e}", flush=True)
+            return ""
 
     def _choose_window(self, a: WindowAction, wins: list):
         from couchdive.control.windows import WindowChoice, resolve_window
