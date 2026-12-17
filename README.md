@@ -25,16 +25,116 @@ La capture suivante sert de vérification.
 
 ## Installation
 
+> **Non testé sous Windows.** Ces étapes ont été rédigées depuis Linux, à partir
+> des docs officielles. Seuls `uv sync` et `uv run pytest -q` ont été vérifiés
+> (sous Linux).
+
+### 0. Où tourne quoi
+
+L'agent **doit tourner sous Windows natif** : la capture d'écran (dxcam), l'arbre
+d'accessibilité (pywinauto/UIA), la souris et le clavier (pynput) et le double
+Échap ne fonctionnent pas depuis WSL2, qui ne voit pas le bureau Windows.
+
+Seul le serveur de modèle peut tourner au choix sous Windows ou dans WSL2
+(voir l'étape 3). Les commandes ci-dessous sont à taper dans **PowerShell**,
+sauf mention contraire.
+
+### 1. Outils de base (sans winget ni compte Microsoft)
+
 ```powershell
-# 1. Dépendances Python (avec uv)
-uv sync
-
-# 2. llama.cpp (build CUDA) : https://github.com/ggml-org/llama.cpp/releases
-#    Mets llama-server.exe dans le PATH.
-
-# 3. Modèle : un GGUF Q4_K_M + son mmproj dans models/
-#    (GUI-Owl-1.5-8B, UI-TARS-1.5-7B ou Qwen3-VL-8B-Instruct)
+# uv (installe aussi Python au besoin) — https://docs.astral.sh/uv/getting-started/installation/
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+# Ferme et rouvre PowerShell, puis :
+uv --version
 ```
+
+Git for Windows, si `git` n'est pas déjà installé : télécharge l'installateur sur
+https://git-scm.com/download/win.
+
+### 2. Code et dépendances Python
+
+```powershell
+git clone https://github.com/Pachiderms/couchdive.git
+cd couchdive
+uv sync
+uv run pytest -q      # doit afficher 8 passed
+```
+
+Clone le dépôt sur le disque Windows (par exemple `C:\dev\couchdive`), pas dans
+le système de fichiers de WSL2.
+
+### 3. Serveur de modèle (llama.cpp)
+
+L'agent parle au serveur via `model.base_url` dans `config.yaml`
+(par défaut `http://127.0.0.1:8080/v1`). Deux options :
+
+**Option A — llama-server.exe sous Windows (recommandée)**
+
+1. Sur https://github.com/ggml-org/llama.cpp/releases, télécharge l'archive
+   Windows CUDA de la dernière version (nom du type
+   `llama-bXXXX-bin-win-cuda-12.4-x64.zip`). Si la page propose aussi une
+   archive `cudart-…` correspondante, prends-la et décompresse-la dans le même
+   dossier.
+2. Décompresse dans un dossier (par exemple `C:\llama.cpp`) et ajoute-le au
+   `PATH`, ou lance `llama-server.exe` depuis ce dossier.
+3. Lance `.\scripts\start_llama_server.ps1` (voir « Lancement »).
+   Si PowerShell refuse d'exécuter le script (stratégie d'exécution), lance-le
+   avec `powershell -ExecutionPolicy Bypass -File .\scripts\start_llama_server.ps1`.
+
+Rien à changer dans `config.yaml`.
+
+**Option B — llama.cpp compilé avec CUDA dans WSL2**
+
+Le script `.ps1` ne sert pas ici : dans WSL2, lance directement
+`llama-server` avec les mêmes options que `scripts/start_llama_server.ps1` :
+
+```bash
+# dans WSL2
+llama-server -m models/GUI-Owl-1.5-8B-Q4_K_M.gguf \
+  --mmproj models/mmproj-GUI-Owl-1.5-8B-f16.gguf \
+  -ngl 99 -c 8192 -fa on --cache-type-k q8_0 --cache-type-v q8_0 \
+  --host 127.0.0.1 --port 8080
+```
+
+Dans le mode réseau par défaut de WSL2, Windows atteint un serveur WSL2 via
+`localhost` ([doc Microsoft](https://learn.microsoft.com/windows/wsl/networking)),
+donc `base_url` reste `http://127.0.0.1:8080/v1`. Si ça ne répond pas, lance le
+serveur avec `--host 0.0.0.0` et mets l'adresse IP de WSL2 (`hostname -I` dans
+WSL2) dans `model.base_url`. Le GPU est partagé : le budget de 10 Go de VRAM
+s'applique pareil.
+
+### 4. Modèle : GGUF + mmproj
+
+Il faut **deux fichiers** dans `models/` : les poids GGUF (Q4_K_M) **et** le
+projecteur d'images `mmproj`. Sans le mmproj, le modèle ne voit pas la capture.
+
+- Cherche sur https://huggingface.co un dépôt GGUF du modèle choisi
+  (GUI-Owl-1.5-8B, UI-TARS-1.5-7B, ou à défaut Qwen3-VL-8B-Instruct) qui fournit
+  les deux fichiers.
+- Télécharge-les depuis la page « Files », ou en ligne de commande :
+
+```powershell
+uvx --from huggingface_hub hf download <dépôt> <fichier.gguf> --local-dir models
+uvx --from huggingface_hub hf download <dépôt> <mmproj.gguf> --local-dir models
+```
+
+- Si les noms diffèrent de ceux par défaut, passe-les au script :
+  `.\scripts\start_llama_server.ps1 -Model models\X.gguf -Mmproj models\Y.gguf`.
+- Règle `model.coord_mode` dans `config.yaml` selon la famille du modèle :
+  `norm1000` (Qwen3-VL / GUI-Owl) ou `pixel` (Qwen2.5-VL / UI-TARS-1.5).
+
+Contrôle la VRAM avec `uv run python scripts/check_vram.py`
+(voir [docs/VRAM_BUDGET.md](docs/VRAM_BUDGET.md)).
+
+### 5. Premier essai, sans voix, dans le Bloc-notes
+
+1. Ouvre le Bloc-notes.
+2. Terminal 1 : lance le serveur (étape 3).
+3. Terminal 2 : `uv run couchdive --no-voice`.
+4. Tape une consigne simple, par exemple
+   `écris bonjour dans le Bloc-notes`, puis remets le Bloc-notes au premier plan.
+5. **Double Échap** arrête l'agent à tout moment.
+6. Les latences de chaque étape sont dans `logs/steps.csv`.
 
 ## Lancement
 
