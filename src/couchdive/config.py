@@ -34,6 +34,11 @@ class VoiceCfg(BaseModel):
     language: str = "fr"
     vad_aggressiveness: int = 2
     silence_ms: int = 600
+    speech_start_ms: int = 90
+    min_speech_ms: int = 250
+    input_device: int | str | None = None
+    input_samplerate: int | None = None
+    level_log_s: float = 3.0
     tts_engine: Literal["pyttsx3", "kokoro"] = "pyttsx3"
 
 
